@@ -13,6 +13,10 @@ regular entry under *Ports*.
 | **Freeze Dance** | Dance on green, get ready on yellow, freeze on red – a wobble meter shows if you move. 3 lives, stricter every round. |
 | **Super Keeper** | Balls fly out of the depth towards 8 target zones. Move inside the zone right before impact. Faster and faster, 3 lives. |
 | **Fun Mirror** | Real-time distortion mirror: symmetry twin, bubble fisheye, ghost trail, neon comic, kaleidoscope, pop art. |
+| **Punch Pads** | Pads pop up all over the screen – punch them before they vanish, gold pads score extra, spike mines cost a life. Combos, 60 s, 3 lives. |
+| **Star Catcher** | Grab the falling stars before they hit the ground, stay away from the thunderclouds. Faster and faster, 3 lives. |
+| **Turbo Runner** | Run on the spot – your motion is the runner's speed. Throw your arms up to jump the hurdles. How far in 60 s? |
+| **Wall Rush** | A wall with a gap rushes towards you. When it arrives, move only inside the glowing gap and keep the rest still. 3 lives. |
 
 Everything is generated in code – graphics are vector drawings, sound effects and the
 dance beat are synthesised with numpy. **No asset files are required.**

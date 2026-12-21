@@ -17,8 +17,22 @@ from .games import GAMES
 from .games.base import side_buttons
 from .scene import Scene
 
-TILE_W, TILE_H, GAP = 330, 430, 40
+TILE_W, TILE_H, GAP = 316, 300, 34
+PER_ROW = 5
+TOP = 278
+ICON = 150
 MENU_DWELL = 1.6
+
+
+def tile_rects(count: int, width: int) -> list[pygame.Rect]:
+    """Tiles in rows of PER_ROW, every row centered (the last one may be shorter)."""
+    rects = []
+    for i in range(count):
+        row, col = divmod(i, PER_ROW)
+        in_row = min(PER_ROW, count - row * PER_ROW)
+        x0 = (width - (in_row * TILE_W + (in_row - 1) * GAP)) // 2
+        rects.append(pygame.Rect(x0 + col * (TILE_W + GAP), TOP + row * (TILE_H + GAP), TILE_W, TILE_H))
+    return rects
 
 
 class MenuScene(Scene):
@@ -29,10 +43,7 @@ class MenuScene(Scene):
         self.selected = 0
         self.t = 0.0
         self.confirm_quit = False
-        total = len(GAMES) * TILE_W + (len(GAMES) - 1) * GAP
-        x0 = (self.W - total) // 2
-        y0 = 300
-        self.tiles = [pygame.Rect(x0 + i * (TILE_W + GAP), y0, TILE_W, TILE_H) for i in range(len(GAMES))]
+        self.tiles = tile_rects(len(GAMES), self.W)
         self.buttons = [MotionButton(r, "", g.color, dwell=MENU_DWELL, threshold=0.10) for r, g in zip(self.tiles, GAMES)]
         self._icons: dict[int, pygame.Surface] = {}
         self._btn_no, self._btn_yes = side_buttons(self.W, self.H, ("NO", gfx.GREEN), ("QUIT", gfx.RED))
@@ -47,8 +58,8 @@ class MenuScene(Scene):
     def icon(self, i: int) -> pygame.Surface:
         surf = self._icons.get(i)
         if surf is None:
-            surf = pygame.Surface((220, 220), pygame.SRCALPHA)
-            GAMES[i].draw_icon(surf, (110, 110), 180)
+            surf = pygame.Surface((ICON, ICON), pygame.SRCALPHA)
+            GAMES[i].draw_icon(surf, (ICON // 2, ICON // 2), int(ICON * 0.82))
             self._icons[i] = surf
         return surf
 
@@ -65,6 +76,16 @@ class MenuScene(Scene):
             self.app.sound.play("click")
         elif action == Action.RIGHT:
             self.selected = (self.selected + 1) % len(GAMES)
+            self.app.sound.play("click")
+        elif action in (Action.UP, Action.DOWN):
+            step = PER_ROW if action == Action.DOWN else -PER_ROW
+            target = self.selected + step
+            if 0 <= target < len(GAMES):
+                self.selected = target
+            elif action == Action.DOWN and self.selected // PER_ROW < (len(GAMES) - 1) // PER_ROW:
+                self.selected = len(GAMES) - 1  # short last row
+            else:
+                return
             self.app.sound.play("click")
         elif action == Action.CONFIRM:
             self.start(self.selected)
@@ -114,35 +135,35 @@ class MenuScene(Scene):
     def draw(self, surface: pygame.Surface) -> None:
         cx = self.W // 2
         wave = math.sin(self.t * 2) * 8
-        gfx.draw_text(surface, "CAMCRAZE", 170, (cx, 130 + wave), gfx.YELLOW, outline=8)
-        gfx.draw_text(surface, "Move your body – play with the camera!", 52, (cx, 235), gfx.WHITE)
+        gfx.draw_text(surface, "CAMCRAZE", 150, (cx, 115 + wave), gfx.YELLOW, outline=8)
+        gfx.draw_text(surface, "Move your body – play with the camera!", 48, (cx, 212), gfx.WHITE)
         hs = self.app.highscores
         for i, (rect, game) in enumerate(zip(self.tiles, GAMES)):
             sel = i == self.selected
-            r = rect.inflate(30, 30) if sel else rect
+            r = rect.inflate(20, 20) if sel else rect
             gfx.panel(surface, r, (*gfx.DARK, 215 if sel else 170), 32, 10 if sel else 5,
                       game.color if sel else (180, 180, 190))
             icon = self.icon(i)
-            surface.blit(icon, icon.get_rect(center=(r.centerx, r.top + 140)))
-            size = 56
+            surface.blit(icon, icon.get_rect(center=(r.centerx, r.top + 95)))
+            size = 48
             while size > 30 and gfx.font(size).size(game.title)[0] + 2 * (size // 18) > r.w - 36:
                 size -= 2
-            gfx.draw_text(surface, game.title, size, (r.centerx, r.top + 280), game.color if sel else gfx.WHITE)
-            gfx.draw_text(surface, game.subtitle, 30, (r.centerx, r.top + 330), (210, 210, 220))
+            gfx.draw_text(surface, game.title, size, (r.centerx, r.top + 192), game.color if sel else gfx.WHITE)
+            gfx.draw_text(surface, game.subtitle, 26, (r.centerx, r.top + 230), (210, 210, 220))
             if game.has_score:
-                gfx.draw_text(surface, f"BEST {hs.best(game.key)}", 40, (r.centerx, r.bottom - 45), gfx.YELLOW)
+                gfx.draw_text(surface, f"BEST {hs.best(game.key)}", 34, (r.centerx, r.bottom - 30), gfx.YELLOW)
             else:
-                gfx.draw_text(surface, "FREE PLAY", 40, (r.centerx, r.bottom - 45), gfx.CYAN)
+                gfx.draw_text(surface, "FREE PLAY", 34, (r.centerx, r.bottom - 30), gfx.CYAN)
             btn = self.buttons[i]
             if btn.progress > 0:
-                gfx.progress_ring(surface, (r.centerx, r.top + 140), 115, btn.progress, gfx.YELLOW, 14)
+                gfx.progress_ring(surface, (r.centerx, r.top + 95), 82, btn.progress, gfx.YELLOW, 12)
         hint = "D-pad/arrows: choose   A/Enter: play   Start+Select: quit"
         if self.app.config.menu_motion_select:
             hint = "Wave over a game to start it   ·   " + hint
-        gfx.draw_text(surface, hint, 38, (cx, self.H - 120), (230, 230, 230))
+        gfx.draw_text(surface, hint, 34, (cx, self.H - 82), (230, 230, 230))
         if self.app.camera.is_dummy:
             gfx.draw_text(surface, "No webcam found – mouse simulation mode (move the mouse = move your hand)",
-                          36, (cx, self.H - 60), gfx.ORANGE)
+                          32, (cx, self.H - 36), gfx.ORANGE)
         if self.confirm_quit:
             gfx.panel(surface, (cx - 520, 380, 1040, 320), (0, 0, 0, 220), 36, 6, gfx.RED)
             gfx.draw_text(surface, "Quit CamCraze?", 100, (cx, 490), gfx.WHITE)

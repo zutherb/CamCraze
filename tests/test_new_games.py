@@ -1,0 +1,211 @@
+"""Game logic of Punch Pads, Star Catcher, Turbo Runner and Wall Rush."""
+
+from __future__ import annotations
+
+import pytest
+
+from camcraze.engine.input import Action
+from camcraze.games import GAMES, PunchPads, StarCatcher, TurboRunner, WallRush
+from camcraze.games import punch_pads, star_catcher, turbo_runner, wall_rush
+from camcraze.menu import PER_ROW, tile_rects
+
+from .test_games import start
+
+
+def run(game, seconds, dt=1 / 60):
+    for _ in range(int(seconds / dt)):
+        game.update(dt)
+
+
+# ---------------------------------------------------------------- punch pads
+def test_pad_scoring_and_difficulty():
+    assert punch_pads.pad_points("pad", 1) == 100
+    assert punch_pads.pad_points("gold", 10) == 250 * 3
+    assert punch_pads.pad_points("mine", 3) == 0
+    assert punch_pads.spawn_interval(0) > punch_pads.spawn_interval(60) >= 0.5
+
+
+def test_punching_a_pad_scores(app, fake_tracker):
+    game = start(app, PunchPads)
+    pad = game.spawn("pad")
+    fake_tracker.hot = [tuple(pad.hitbox())]
+    run(game, 0.2)
+    assert pad in game.pads  # not armed yet – no lucky hit on spawn
+    run(game, 0.3)
+    assert pad not in game.pads and game.score == 100 and game.combo == 1
+
+
+def test_touching_a_mine_costs_a_life(app, fake_tracker):
+    game = start(app, PunchPads)
+    game.spawn_timer = 99
+    mine = game.spawn("mine")
+    fake_tracker.hot = [tuple(mine.hitbox())]
+    run(game, 0.5)
+    assert game.lives == 2 and game.score == 0
+
+
+def test_missed_pad_breaks_the_combo(app):
+    game = start(app, PunchPads)
+    game.spawn_timer = 99
+    game.combo = 7
+    game.spawn("pad")
+    run(game, 3.0)
+    assert game.combo == 0 and game.misses == 1 and game.lives == 3
+
+
+# ---------------------------------------------------------------- star catcher
+def test_catching_a_star(app, fake_tracker):
+    game = start(app, StarCatcher)
+    game.spawn_timer = 99
+    star = game.spawn("star")
+    star.y = game.H * 0.5
+    fake_tracker.hot = [tuple(star.hitbox())]
+    game.update(1 / 60)
+    assert game.caught == 1 and game.score == star_catcher.star_points("star", 1)
+
+
+def test_stars_above_the_catch_line_cannot_be_caught(app, fake_tracker):
+    game = start(app, StarCatcher)
+    game.spawn_timer = 99
+    star = game.spawn("star")
+    fake_tracker.value = 1.0  # motion everywhere
+    game.update(1 / 60)
+    assert star in game.items
+
+
+def test_dropped_star_and_cloud_cost_lives(app, fake_tracker):
+    game = start(app, StarCatcher)
+    game.spawn_timer = 99
+    star = game.spawn("star")
+    star.y = game.H + 200
+    game.update(1 / 60)
+    assert game.lives == 2
+    cloud = game.spawn("cloud")
+    cloud.y = game.H * 0.6
+    fake_tracker.hot = [tuple(cloud.hitbox())]
+    game.update(1 / 60)
+    assert game.lives == 1
+
+
+def test_dropped_gold_star_is_free(app):
+    game = start(app, StarCatcher)
+    game.spawn_timer = 99
+    game.spawn("gold").y = game.H + 200
+    game.update(1 / 60)
+    assert game.lives == 3
+
+
+# ---------------------------------------------------------------- turbo runner
+def test_speed_follows_motion():
+    assert turbo_runner.target_speed(0.0) == 0
+    assert turbo_runner.target_speed(turbo_runner.FULL_MOTION) == turbo_runner.MAX_SPEED
+    assert 0 < turbo_runner.target_speed(0.05) < turbo_runner.MAX_SPEED
+    assert turbo_runner.jump_height(turbo_runner.JUMP_TIME / 2) > turbo_runner.HURDLE_HEIGHT
+    assert turbo_runner.jump_height(0) == turbo_runner.jump_height(turbo_runner.JUMP_TIME) == 0
+
+
+def test_running_on_the_spot_moves_the_runner(app, fake_tracker):
+    game = start(app, TurboRunner)
+    game.hurdles = [1000.0]
+    fake_tracker.global_value = 0.0
+    run(game, 2)
+    assert game.distance < 0.1
+    fake_tracker.global_value = 0.11
+    run(game, 3)
+    assert game.speed > 9 and game.distance > 15 and game.score >= int(game.distance)
+
+
+def test_hurdle_cleared_with_a_jump_and_knocked_without(app, fake_tracker):
+    game = start(app, TurboRunner)
+    game.hurdles = [game.distance]  # right under the runner, who is on the ground
+    game.update(1 / 60)
+    assert game.knocked == 1 and game.stumble > 0
+    # now jump: upward motion in the upper body zone
+    fake_tracker.hot = [tuple(game.jump_zone())]
+    fake_tracker.vector = (0.0, -0.8)
+    game.update(1 / 60)
+    assert game.air_time > 0
+    fake_tracker.hot, fake_tracker.vector = [], (0.0, 0.0)
+    run(game, turbo_runner.JUMP_TIME / 2)
+    game.hurdles = [game.distance]
+    game.update(1 / 60)
+    assert game.cleared == 1
+
+
+def test_running_arms_without_upward_motion_do_not_jump():
+    assert not turbo_runner.is_jump(0.5, (0.0, 0.2))
+    assert not turbo_runner.is_jump(0.05, (0.0, -0.9))
+    assert turbo_runner.is_jump(0.2, (0.1, -0.6))
+
+
+# ---------------------------------------------------------------- wall rush
+def test_all_shapes_are_valid_and_have_a_gap():
+    for name, rows in wall_rush.SHAPES.items():
+        gap = wall_rush.parse_shape(rows)
+        assert 0 < len(gap) < wall_rush.COLS * wall_rush.ROWS, name
+
+
+def test_judge():
+    assert wall_rush.judge(0.3, 0.0)
+    assert not wall_rush.judge(0.02, 0.0)  # nobody moved in the gap
+    assert not wall_rush.judge(0.3, 0.5)  # moved through the wall
+
+
+def _wall_until_result(game):
+    for _ in range(int((game.duration + 0.1) * 60)):
+        game.update(1 / 60)
+        if game.result is not None:
+            return game.result
+    raise AssertionError("no result")
+
+
+def test_moving_only_in_the_gap_passes(app, fake_tracker):
+    game = start(app, WallRush)
+    fake_tracker.hot = [tuple(game.cell_rect(c, r).inflate(-40, -40)) for c, r in game.gap]
+    assert _wall_until_result(game) is True
+    assert game.passed == 1 and game.score > 0 and game.lives == 3
+
+
+def test_moving_everywhere_hits_the_wall(app, fake_tracker):
+    game = start(app, WallRush)
+    fake_tracker.value = 0.5
+    assert _wall_until_result(game) is False
+    assert game.lives == 2
+    run(game, wall_rush.RESULT_TIME + 0.05)
+    assert game.result is None and game.t < 0.2  # next wall is coming
+
+
+def test_standing_still_fails_too(app):
+    game = start(app, WallRush)
+    assert _wall_until_result(game) is False
+
+
+# ---------------------------------------------------------------- menu
+def test_menu_tiles_fit_the_screen_and_do_not_overlap():
+    rects = tile_rects(len(GAMES), 1920)
+    for i, r in enumerate(rects):
+        assert 0 <= r.left and r.right <= 1920 and r.bottom <= 1080 - 110
+        assert not any(r.colliderect(o) for o in rects[i + 1:])
+
+
+def test_menu_navigation_between_rows(app):
+    menu = app.menu
+    menu.selected = 2
+    menu.handle_action(Action.DOWN)
+    assert menu.selected == 2 + PER_ROW
+    menu.selected = 4
+    menu.handle_action(Action.DOWN)  # short last row → last game
+    assert menu.selected == len(GAMES) - 1
+    menu.handle_action(Action.UP)
+    assert menu.selected == len(GAMES) - 1 - PER_ROW
+    menu.handle_action(Action.UP)
+    assert menu.selected == len(GAMES) - 1 - PER_ROW
+
+
+@pytest.mark.parametrize("cls", [PunchPads, StarCatcher, TurboRunner, WallRush], ids=lambda c: c.key)
+def test_new_games_report_results_to_integrations(app, cls):
+    seen = []
+    app.events.subscribe(seen.append)
+    game = start(app, cls)
+    game.end_round("TEST")
+    assert [e.type for e in seen][-2:] == ["game_start", "game_over"]
