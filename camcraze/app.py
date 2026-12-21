@@ -31,7 +31,13 @@ log = logging.getLogger("camcraze")
 
 
 class App:
+    # The game loop holds Python's GIL most of the time. With the default 5 ms switch
+    # interval the camera and tracking threads wait so long for it on a Raspberry Pi
+    # that the camera dropped to ~4 fps; handing it over more often fixes that.
+    GIL_SWITCH_INTERVAL = 0.0005
+
     def __init__(self, config: Config, force_dummy: bool = False, tracker: TrackerBackend | None = None):
+        sys.setswitchinterval(self.GIL_SWITCH_INTERVAL)
         self.config = config
         self.size = (config.display.width, config.display.height)
         self.debug = config.debug

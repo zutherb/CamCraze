@@ -294,3 +294,9 @@ def test_camera_source_choice(monkeypatch):
     assert kinds() == [("PiCamera2Source", None)]
     cfg.source = "uvc"
     assert kinds() == [("UVCSource", None)]
+
+
+def test_app_hands_the_gil_over_often(app):
+    import sys
+
+    assert sys.getswitchinterval() <= 0.001  # camera/tracking threads must not starve
