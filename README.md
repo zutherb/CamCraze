@@ -267,6 +267,33 @@ the robot's existing actions are used – the "sad" reaction is composed of
 stand, left arm up = sit) react to the players, switch them off in the robot's
 configuration.
 
+## Raspberry Pi with a monitor (Ansible)
+
+CamCraze also runs on a Raspberry Pi 5 (Raspberry Pi OS / Debian 13, 64-bit) with a
+monitor and the Pi camera module – no desktop needed, it draws straight to the
+screen (KMS/DRM). The camera source `auto` picks the Pi camera (picamera2) when one
+is connected, a USB webcam otherwise (`camera.source`: `auto`, `picamera2`, `uvc`).
+
+The playbook in `deploy/ansible/` installs it next to whatever else runs on the Pi:
+
+* system user `camcraze` (groups video, render, input, audio; no login)
+* program and Python environment in `/opt/camcraze` (root-owned)
+* `config.json`, highscores and log in `/var/lib/camcraze` (config kept on updates)
+* `camcraze.service` – not started at boot by default; services listed in
+  `camcraze_pause_services` (they hold the camera) are stopped while it runs and
+  started again when it ends
+
+```bash
+cd deploy/ansible
+cp inventory/hosts.example.yml inventory/hosts.yml   # host, admin user, services to pause
+ansible-playbook site.yml --check --diff              # dry run
+ansible-playbook site.yml
+
+# on the Pi (or via ssh): play, then quit from the menu
+sudo systemctl start camcraze
+journalctl -u camcraze -f        # or /var/lib/camcraze/camcraze.log
+```
+
 ## Building the bundle for Batocera
 
 Batocera's root filesystem is read-only and has no `pip`/`apt`, so CamCraze ships as

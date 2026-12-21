@@ -1,0 +1,27 @@
+# Managed by Ansible (CamCraze repository, deploy/ansible).
+[Unit]
+Description=CamCraze motion games
+After=systemd-user-sessions.service sound.target
+{% for svc in camcraze_pause_services %}
+Conflicts={{ svc }}
+{% endfor %}
+
+[Service]
+User={{ camcraze_user }}
+Group={{ camcraze_user }}
+SupplementaryGroups={{ camcraze_groups | join(' ') }}
+WorkingDirectory={{ camcraze_home }}
+Environment=CAMCRAZE_HOME={{ camcraze_home }}
+Environment=CAMCRAZE_LOG={{ camcraze_home }}/camcraze.log
+Environment=SDL_VIDEODRIVER={{ camcraze_sdl_videodriver }}
+Environment=PYTHONPATH={{ camcraze_prefix }}/app
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart={{ camcraze_prefix }}/venv/bin/python -m camcraze
+{% if camcraze_pause_services %}
+# give the camera back when the game ends
+ExecStopPost=+/bin/systemctl --no-block start {{ camcraze_pause_services | join(' ') }}
+{% endif %}
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

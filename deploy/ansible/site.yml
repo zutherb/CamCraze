@@ -1,0 +1,8 @@
+# Installs CamCraze on a Raspberry Pi with a monitor (Raspberry Pi OS / Debian, 64-bit).
+#   cd deploy/ansible && ansible-playbook site.yml
+# Start a game session on the Pi:  sudo systemctl start camcraze
+- name: CamCraze on a Raspberry Pi
+  hosts: all
+  become: true
+  roles:
+    - camcraze

@@ -1,0 +1,17 @@
+camcraze_user: camcraze
+camcraze_groups: [video, render, input, audio]
+camcraze_prefix: /opt/camcraze          # program (root-owned, read-only for the game)
+camcraze_home: /var/lib/camcraze        # config.json, highscores, log (owned by camcraze_user)
+camcraze_src: "{{ playbook_dir }}/../.."  # this repository
+camcraze_python_packages:
+  - pygame-ce==2.5.8
+  - opencv-python-headless==5.1.0.95
+camcraze_mediapipe: mediapipe==1.5.0    # empty string: no hand/body tracking
+camcraze_mediapipe_deps:
+  - absl-py~=2.3
+  - flatbuffers~=25.9
+  - certifi
+# systemd units that hold the camera; stopped while CamCraze runs, started again afterwards
+camcraze_pause_services: []
+camcraze_sdl_videodriver: kmsdrm        # console without desktop; use x11/wayland on a desktop
+camcraze_enable_at_boot: false

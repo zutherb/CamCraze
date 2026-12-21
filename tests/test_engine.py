@@ -247,3 +247,19 @@ def test_list_monitors(capsys):
     assert app_module.main(["--list-monitors"]) == 0
     lines = capsys.readouterr().out.splitlines()
     assert all(line.startswith("monitor ") for line in lines)
+
+
+def test_camera_source_choice(monkeypatch):
+    from camcraze.engine import camera as cam_mod
+    from camcraze.engine.config import CameraConfig
+
+    cfg = CameraConfig()
+    cam = cam_mod.Camera(cfg, None, force_dummy=True)
+    monkeypatch.setattr(cam_mod.PiCamera2Source, "available", staticmethod(lambda: False))
+    assert [type(s) for s in cam._candidates()] == [cam_mod.UVCSource]
+    monkeypatch.setattr(cam_mod.PiCamera2Source, "available", staticmethod(lambda: True))
+    assert [type(s) for s in cam._candidates()] == [cam_mod.PiCamera2Source, cam_mod.UVCSource]
+    cfg.source = "uvc"
+    assert [type(s) for s in cam._candidates()] == [cam_mod.UVCSource]
+    cfg.source = "picamera2"
+    assert [type(s) for s in cam._candidates()] == [cam_mod.PiCamera2Source]

@@ -1,0 +1,92 @@
+- name: System packages
+  ansible.builtin.apt:
+    name: [python3-venv, python3-picamera2, rsync]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Game user
+  ansible.builtin.user:
+    name: "{{ camcraze_user }}"
+    system: true
+    groups: "{{ camcraze_groups }}"
+    append: true
+    home: "{{ camcraze_home }}"
+    create_home: false
+    shell: /usr/sbin/nologin
+
+- name: Directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "0755"
+  loop:
+    - { path: "{{ camcraze_prefix }}", owner: root }
+    - { path: "{{ camcraze_prefix }}/app", owner: root }
+    - { path: "{{ camcraze_home }}", owner: "{{ camcraze_user }}" }
+
+- name: Program files
+  ansible.posix.synchronize:
+    src: "{{ camcraze_src }}/"
+    dest: "{{ camcraze_prefix }}/app/"
+    delete: true
+    rsync_opts:
+      - "--include=/camcraze/***"
+      - "--include=/assets/***"
+      - "--include=/config.json"
+      - "--include=/run_camcraze.py"
+      - "--include=/LICENSE"
+      - "--exclude=__pycache__"
+      - "--exclude=*"
+      - "--chown=root:root"
+      - "--chmod=D755,F644"
+
+- name: Python environment (sees the system's picamera2)
+  ansible.builtin.pip:
+    name: "{{ camcraze_python_packages }}"
+    virtualenv: "{{ camcraze_prefix }}/venv"
+    virtualenv_command: python3 -m venv --system-site-packages
+
+- name: MediaPipe for hand and body tracking (without its extras)
+  ansible.builtin.pip:
+    name: "{{ camcraze_mediapipe }}"
+    virtualenv: "{{ camcraze_prefix }}/venv"
+    extra_args: --no-deps
+  when: camcraze_mediapipe | length > 0
+
+- name: MediaPipe's runtime dependencies
+  ansible.builtin.pip:
+    name: "{{ camcraze_mediapipe_deps }}"
+    virtualenv: "{{ camcraze_prefix }}/venv"
+  when: camcraze_mediapipe | length > 0
+
+- name: Config (kept when it exists – edit it on the Pi)
+  ansible.builtin.copy:
+    src: "{{ camcraze_src }}/config.json"
+    dest: "{{ camcraze_home }}/config.json"
+    owner: "{{ camcraze_user }}"
+    group: "{{ camcraze_user }}"
+    mode: "0644"
+    force: false
+
+- name: Assets in the game's home
+  ansible.builtin.file:
+    src: "{{ camcraze_prefix }}/app/assets"
+    dest: "{{ camcraze_home }}/assets"
+    state: link
+    force: true
+
+- name: Service
+  ansible.builtin.template:
+    src: camcraze.service.j2
+    dest: /etc/systemd/system/camcraze.service
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Start at boot or not
+  ansible.builtin.systemd:
+    name: camcraze.service
+    enabled: "{{ camcraze_enable_at_boot }}"
+    daemon_reload: true

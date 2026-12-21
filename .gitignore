@@ -12,3 +12,4 @@ highscores.json
 *.crt
 *.key
 .env
+deploy/ansible/inventory/hosts.yml

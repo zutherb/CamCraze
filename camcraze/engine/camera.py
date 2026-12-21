@@ -114,6 +114,66 @@ class UVCSource(FrameSource):
             self.cap = None
 
 
+class PiCamera2Source(FrameSource):
+    """Raspberry Pi camera module (CSI) through picamera2/libcamera."""
+
+    name = "picamera2"
+
+    def __init__(self, cfg: CameraConfig):
+        self.cfg = cfg
+        self.cam = None
+
+    @staticmethod
+    def available() -> bool:
+        try:
+            from picamera2 import Picamera2
+        except Exception:
+            return False
+        try:
+            return bool(Picamera2.global_camera_info())
+        except Exception:  # pragma: no cover - hardware dependent
+            return False
+
+    def open(self) -> bool:
+        try:
+            from picamera2 import Picamera2
+
+            cam = Picamera2()
+            # 4:3 sensor modes are cheapest; the camera thread crops to 16:9 anyway
+            height = max(self.cfg.height, self.cfg.width * 3 // 4)
+            config = cam.create_video_configuration(
+                main={"size": (self.cfg.width, height), "format": "RGB888"},  # stored as B, G, R
+                controls={"FrameRate": float(self.cfg.fps)}, buffer_count=3)
+            cam.configure(config)
+            cam.start()
+            frame = cam.capture_array("main")
+        except Exception as exc:  # pragma: no cover - hardware dependent
+            log.warning("Pi camera not usable: %s", exc)
+            try:
+                cam.close()
+            except Exception:
+                pass
+            return False
+        self.cam = cam
+        log.info("Pi camera opened @ %dx%d", frame.shape[1], frame.shape[0])
+        return True
+
+    def read(self) -> tuple[bool, np.ndarray | None]:
+        if self.cam is None:
+            return False, None
+        frame = self.cam.capture_array("main")
+        return frame is not None, frame[:, :, :3] if frame is not None else None
+
+    def release(self) -> None:
+        if self.cam is not None:
+            try:
+                self.cam.stop()
+                self.cam.close()
+            except Exception:  # pragma: no cover
+                pass
+            self.cam = None
+
+
 class DummySource(FrameSource):
     """Synthetic camera with a mouse-driven "hand" for development and tests."""
 
@@ -238,15 +298,31 @@ class Camera:
             return self._frame_id, self._frame
 
     # ------------------------------------------------------------ internal
-    def _open_source(self) -> FrameSource:
-        if not self.force_dummy:
-            uvc = UVCSource(self.cfg)
+    def _candidates(self) -> list[FrameSource]:
+        kind = (self.cfg.source or "auto").lower()
+        if kind == "picamera2":
+            return [PiCamera2Source(self.cfg)]
+        if kind == "uvc":
+            return [UVCSource(self.cfg)]
+        if PiCamera2Source.available():
+            return [PiCamera2Source(self.cfg), UVCSource(self.cfg)]
+        return [UVCSource(self.cfg)]
+
+    def _open_real(self) -> FrameSource | None:
+        for source in self._candidates():
             try:
-                if uvc.open():
-                    self.status = "camera"
-                    return uvc
+                if source.open():
+                    return source
             except cv2.error as exc:  # pragma: no cover - hardware dependent
                 log.warning("Camera error: %s", exc)
+        return None
+
+    def _open_source(self) -> FrameSource:
+        if not self.force_dummy:
+            source = self._open_real()
+            if source is not None:
+                self.status = "camera"
+                return source
             if not self.cfg.fallback_to_dummy:
                 raise RuntimeError("No webcam found and fallback_to_dummy=false")
             log.warning("No webcam found – starting mouse simulation mode")
@@ -301,10 +377,10 @@ class Camera:
             if (self._source.is_dummy and not self.force_dummy and sys.platform.startswith("linux")
                     and ts - last_retry > self.RECONNECT_INTERVAL):
                 last_retry = ts
-                uvc = UVCSource(self.cfg)
-                if uvc.open():
+                source = self._open_real()
+                if source is not None:
                     log.info("Camera reconnected")
-                    self._source = uvc
+                    self._source = source
                     self.status = "camera"
                     if self.tracker:
                         self.tracker.reset()
