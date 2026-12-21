@@ -5,7 +5,7 @@ With hand tracking (MediaPipe, or the mouse without camera):
 * grab (pinch or fist) and move      → the piece follows your hand, pulling down drops it
 * point with one finger at the well   → it turns ("press")
 * point at / grab inside the HOLD box → the piece is put aside (or swapped back)
-* grab twice quickly                 → it turns, too
+* a quick grab without moving ("click") → it turns, too
 
 Without hand tracking, plain motion control:
 
@@ -46,7 +46,6 @@ HOLD_DWELL = 0.6
 # grab control (hand tracking)
 DRAG_GAIN = 1.3  # piece columns per cell of hand movement
 CLICK_MAX = 0.4  # a grab shorter than this without moving the piece is a click
-DOUBLE_CLICK = 0.55  # the second grab must start this soon after the first click
 LOST_GRACE = 0.25  # tracking may lose the hand for a moment during a drag
 PRESS_HOLD = 0.08  # pointing must last this long to count as a press (filters flicker)
 PRESS_REARM = 0.15  # ... and stop this long before the next press
@@ -141,7 +140,7 @@ class BlockStorm(BaseGame):
     motion_instructions = instructions
     grab_instructions = [
         "Grab with a pinch or a fist and move – the piece follows!",
-        "Pull it down to drop it.  Point one finger at the well to turn it.",
+        "Pull it down to drop it.  Quick grab (click) or point a finger: it turns.",
         "Point at HOLD to put a piece aside.",
     ]
 
@@ -189,7 +188,6 @@ class BlockStorm(BaseGame):
         self.grab_from = (0.0, 0.0, 0, 0)  # hand x, y and piece x, y when the grab started
         self.grab_time = 0.0
         self.dragged = False
-        self.last_click = -9.0
         self.lost = 0.0
         self.clock = 0.0
         self.point_time = 0.0
@@ -396,9 +394,6 @@ class BlockStorm(BaseGame):
         self.grab_spent = self.piece is None
         if self.piece is None:
             return
-        if self.clock - self.last_click <= DOUBLE_CLICK:
-            self.rotate()
-            self.last_click = -9.0
         self.grab_from = (hand.x, hand.y, self.piece.x, self.piece.y)
 
     def _drag(self, hand) -> None:
@@ -421,7 +416,10 @@ class BlockStorm(BaseGame):
 
     def _grab_end(self) -> None:
         was_click = not self.dragged and not self.grab_spent and self.clock - self.grab_time <= CLICK_MAX
-        self.last_click = self.clock if was_click else -9.0
+        if was_click and self.rotate():  # grab and let go at once, like a mouse click
+            self.press_flash = 0.25
+            hx, hy = self._last_hand
+            self.particles.burst(hx, hy, gfx.YELLOW, 12, 300, 6, 0.35, 0)
         self.grabbing = False
         self.grab_spent = False
 
@@ -545,6 +543,10 @@ class BlockStorm(BaseGame):
     def _draw_cursors(self, surface: pygame.Surface) -> None:
         for hand in self.cursors:
             pos = (int(hand.x), int(hand.y))
+            if self.app.debug:  # what the game sees – for tuning in front of the camera
+                state = "POINT" if hand.point else "GRAB" if hand.grab else "OPEN"
+                gfx.draw_text(surface, f"{state}  pinch {hand.pinch:.2f}  index {hand.index:.2f}", 30,
+                              (pos[0], pos[1] + 70), gfx.WHITE)
             if hand.point:
                 tip = (int(hand.tip_x), int(hand.tip_y))
                 r = 26 + int(30 * self.press_flash)

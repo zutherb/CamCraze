@@ -43,6 +43,7 @@ class Hand:
     point: bool = False  # only the index finger stretched out – a "press"
     tip_x: float = 0.0  # index fingertip (screen) – where a press lands
     tip_y: float = 0.0
+    index: float = 0.0  # how far the index finger is stretched (tip / middle joint distance from the wrist)
 
 
 class HandSource:
@@ -70,25 +71,39 @@ class MouseHands(HandSource):
         return [Hand(float(x), float(y), bool(left), point=bool(right) and not left, tip_x=float(x), tip_y=float(y))]
 
 
-def pinch_ratio(landmarks) -> float:
+EXTENDED = 1.15  # tip at least this much farther from the wrist than the middle joint = stretched
+
+
+def _dist(a, b, aspect: float) -> float:
+    """3-D distance of two normalised landmarks in units of the image height.
+
+    MediaPipe normalises x by the image width, y by the height and z roughly like x,
+    so x and z are scaled by the aspect ratio. Depth matters: a finger pointing at
+    the camera is short in the image but long in 3-D."""
+    return math.sqrt(((a.x - b.x) * aspect) ** 2 + (a.y - b.y) ** 2
+                     + ((getattr(a, "z", 0.0) - getattr(b, "z", 0.0)) * aspect) ** 2)
+
+
+def pinch_ratio(landmarks, aspect: float = 1.0) -> float:
     """Thumb tip–index tip distance relative to the palm length (wrist → middle knuckle)."""
-    th, ix, wr, mid = landmarks[4], landmarks[8], landmarks[0], landmarks[9]
-    span = math.hypot(wr.x - mid.x, wr.y - mid.y) or 1e-6
-    return math.hypot(th.x - ix.x, th.y - ix.y) / span
+    span = _dist(landmarks[0], landmarks[9], aspect) or 1e-6
+    return _dist(landmarks[4], landmarks[8], aspect) / span
 
 
-def finger_extended(landmarks, tip: int, pip: int) -> bool:
-    """A finger is stretched when its tip is clearly farther from the wrist than its middle joint."""
+def finger_ratio(landmarks, tip: int, pip: int, aspect: float = 1.0) -> float:
     wr = landmarks[0]
-    d_tip = math.hypot(landmarks[tip].x - wr.x, landmarks[tip].y - wr.y)
-    d_pip = math.hypot(landmarks[pip].x - wr.x, landmarks[pip].y - wr.y)
-    return d_tip > d_pip * 1.15
+    return _dist(landmarks[tip], wr, aspect) / (_dist(landmarks[pip], wr, aspect) or 1e-6)
 
 
-def is_pointing(landmarks) -> bool:
+def finger_extended(landmarks, tip: int, pip: int, aspect: float = 1.0) -> bool:
+    """A finger is stretched when its tip is clearly farther from the wrist than its middle joint."""
+    return finger_ratio(landmarks, tip, pip, aspect) > EXTENDED
+
+
+def is_pointing(landmarks, aspect: float = 1.0) -> bool:
     """Index finger out, middle, ring and little finger curled (the thumb does not matter)."""
-    return (finger_extended(landmarks, 8, 6)
-            and not any(finger_extended(landmarks, t, p) for t, p in ((12, 10), (16, 14), (20, 18))))
+    return (finger_extended(landmarks, 8, 6, aspect)
+            and not any(finger_extended(landmarks, t, p, aspect) for t, p in ((12, 10), (16, 14), (20, 18))))
 
 
 def palm_center(landmarks) -> tuple[float, float]:
@@ -122,6 +137,7 @@ class MediaPipeHands(HandSource):
         self._hands: list[Hand] = []
         self._grab: list[bool] = []
         self._stamp = 0.0
+        self._aspect = screen_size[0] / screen_size[1]
         self._lock = threading.Lock()
         self._running = False
         self._thread: threading.Thread | None = None
@@ -163,6 +179,7 @@ class MediaPipeHands(HandSource):
                 time.sleep(0.005)
                 continue
             last_id = frame_id
+            self._aspect = frame.shape[1] / frame.shape[0]
             start = time.perf_counter()
             try:
                 image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=np.ascontiguousarray(frame))
@@ -178,12 +195,15 @@ class MediaPipeHands(HandSource):
         w, h = self.screen
         hands = []
         grabs = self._match_previous(all_landmarks)
+        a = getattr(self, "_aspect", 1.0)
         for lms, was_grab in zip(all_landmarks, grabs):
-            ratio = pinch_ratio(lms)
+            ratio = pinch_ratio(lms, a)
+            # 3-D distances: an index finger aimed at the camera looks pinched in 2-D, not in 3-D
             grab = ratio < (PINCH_OFF if was_grab else PINCH_ON)
+            point = not grab and is_pointing(lms, a)
             cx, cy = palm_center(lms)  # camera image is already mirrored
-            point = not grab and is_pointing(lms)
-            hands.append(Hand(cx * w, cy * h, grab, ratio, point, lms[8].x * w, lms[8].y * h))
+            hands.append(Hand(cx * w, cy * h, grab, ratio, point, lms[8].x * w, lms[8].y * h,
+                              finger_ratio(lms, 8, 6, a)))
         with self._lock:
             self._hands = hands
             self._grab = [hd.grab for hd in hands]

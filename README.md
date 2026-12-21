@@ -17,7 +17,7 @@ regular entry under *Ports*.
 | **Star Catcher** | Grab the falling stars before they hit the ground, stay away from the thunderclouds. Faster and faster, 3 lives. |
 | **Turbo Runner** | Run on the spot – your motion is the runner's speed. Throw your arms up to jump the hurdles. How far in 60 s? |
 | **Wall Rush** | A wall with a gap rushes towards you. When it arrives, move only inside the glowing gap and keep the rest still. 3 lives. |
-| **Block Storm** | Falling-block puzzle with the seven four-cell pieces. **Grab** the piece with a pinch or a fist and move your hand – it follows; pull down to drop it. **Point** one finger at the well to turn it (like pressing a button), point at HOLD to put it aside; open the hand between two presses. Needs hand tracking (MediaPipe); without it the piece is moved by waving (on it = turn, beside it = follow, below = drop). No camera: the mouse is the hand, left button grabs, right button presses. Gamepad: D-pad, A = turn, up = hold. |
+| **Block Storm** | Falling-block puzzle with the seven four-cell pieces. **Grab** the piece with a pinch or a fist and move your hand – it follows; pull down to drop it. To turn it, **grab quickly and let go** without moving (a click) or **point** one finger at the well; point at HOLD to put it aside. `--debug` shows what the hand tracking sees (OPEN / GRAB / POINT). Needs hand tracking (MediaPipe); without it the piece is moved by waving (on it = turn, beside it = follow, below = drop). No camera: the mouse is the hand, left button grabs, right button presses. Gamepad: D-pad, A = turn, up = hold. |
 
 Everything is generated in code – graphics are vector drawings, sound effects and the
 dance beat are synthesised with numpy. **No asset files are required.**

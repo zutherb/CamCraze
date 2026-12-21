@@ -135,24 +135,22 @@ def test_pulling_down_drops_and_landing_needs_a_new_grab(game, hands):
     assert game.piece is new and new.x == (block_storm.COLS - (max(x for x, _ in new.cells) + 1)) // 2
 
 
-def test_double_grab_turns(game, hands):
+def test_quick_grab_click_turns(game, hands):
     step(game, hands, 900, 400, False)
-    step(game, hands, 900, 400, True, 0.1)
-    step(game, hands, 900, 400, False, 0.15)
-    assert game.piece.cells == [(0, 0), (1, 0), (2, 0), (3, 0)]  # one click: nothing yet
-    step(game, hands, 900, 400, True)
-    assert game.piece.cells == [(0, 0), (0, 1), (0, 2), (0, 3)]
+    step(game, hands, 900, 400, True, 0.15)
+    assert game.piece.cells == [(0, 0), (1, 0), (2, 0), (3, 0)]  # nothing while held
+    step(game, hands, 900, 400, False)
+    assert game.piece.cells == [(0, 0), (0, 1), (0, 2), (0, 3)]  # let go quickly: turned
 
 
-def test_slow_grabs_and_drags_do_not_turn(game, hands):
-    step(game, hands, 900, 400, True, 0.1)
-    step(game, hands, 900, 400, False, 0.8)  # too long between the grabs
-    step(game, hands, 900, 400, True, 0.1)
+def test_long_grabs_and_drags_do_not_turn(game, hands):
+    step(game, hands, 900, 400, True, block_storm.CLICK_MAX + 0.2)  # held too long
+    step(game, hands, 900, 400, False, 0.1)
     assert game.piece.cells == [(0, 0), (1, 0), (2, 0), (3, 0)]
-    step(game, hands, 900 + 2 * CELL, 400, True, 0.1)  # drag
+    step(game, hands, 900, 400, True, 0.05)
+    step(game, hands, 900 + 2 * CELL, 400, True, 0.05)  # quick, but the piece moved
     step(game, hands, 900 + 2 * CELL, 400, False, 0.1)
-    step(game, hands, 900 + 2 * CELL, 400, True)
-    assert game.piece.cells == [(0, 0), (1, 0), (2, 0), (3, 0)]  # a drag is no click
+    assert game.piece.cells == [(0, 0), (1, 0), (2, 0), (3, 0)]
 
 
 def test_short_tracking_dropout_keeps_the_grab(game, hands):
@@ -291,3 +289,28 @@ def test_is_pointing_on_synthetic_landmarks():
     assert not is_pointing(hand({8, 12}))  # victory
     assert not is_pointing(hand(set()))  # fist
     assert not is_pointing(hand({8, 12, 16, 20}))  # open hand
+
+
+def test_finger_pointing_at_the_camera_is_a_press_not_a_grab():
+    """In 2-D the index tip lies near the thumb (looks pinched); its depth tells the truth."""
+    from camcraze.engine.hands import is_pointing, pinch_ratio
+
+    pts = [(0.5, 0.9, 0.0)] + [(0.5, 0.7, 0.0)] * 20
+    for tip, pip, x in ((12, 10, 0.5), (16, 14, 0.55), (20, 18, 0.6)):
+        pts[pip], pts[tip] = (x, 0.6, 0.0), (x, 0.68, 0.0)  # curled
+    pts[6] = (0.46, 0.62, -0.03)  # index middle joint
+    pts[8] = (0.46, 0.6, -0.25)  # index tip: barely higher in the image, far towards the camera
+    pts[4] = (0.47, 0.62, -0.02)  # thumb tip next to it in the image
+    lms = [SimpleNamespace(x=x, y=y, z=z) for x, y, z in pts]
+    assert is_pointing(lms) and pinch_ratio(lms) > hands_mod.PINCH_OFF
+    flat = [SimpleNamespace(x=p.x, y=p.y) for p in lms]  # without depth it would look like a pinch
+    assert not is_pointing(flat) and pinch_ratio(flat) < hands_mod.PINCH_ON
+
+
+def test_aspect_ratio_is_respected():
+    from camcraze.engine.hands import pinch_ratio
+
+    lms = [SimpleNamespace(x=0.5, y=0.5, z=0.0) for _ in range(21)]
+    lms[0], lms[9] = SimpleNamespace(x=0.5, y=0.8, z=0.0), SimpleNamespace(x=0.5, y=0.6, z=0.0)  # palm 0.2 high
+    lms[4], lms[8] = SimpleNamespace(x=0.45, y=0.5, z=0.0), SimpleNamespace(x=0.55, y=0.5, z=0.0)  # 0.1 wide
+    assert pinch_ratio(lms, 16 / 9) == pytest.approx(0.1 * 16 / 9 / 0.2)
