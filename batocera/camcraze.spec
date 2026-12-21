@@ -33,7 +33,7 @@ exe = EXE(
     exclude_binaries=True,
     name="camcraze",
     debug=False,
-    strip=True,
+    strip=False,  # stripping breaks the page alignment of numpy's bundled OpenBLAS (manylinux wheels)
     upx=False,
     console=True,
 )
@@ -41,7 +41,7 @@ coll = COLLECT(
     exe,
     a.binaries,
     a.datas,
-    strip=True,
+    strip=False,  # stripping breaks the page alignment of numpy's bundled OpenBLAS (manylinux wheels)
     upx=False,
     name="camcraze",
 )

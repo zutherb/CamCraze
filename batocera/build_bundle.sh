@@ -106,6 +106,7 @@ cp "$ROOT/config.json" "$APP/config.json"
 mkdir -p "$APP/assets/music"
 cp -R "$ROOT/assets/." "$APP/assets/" 2>/dev/null || true
 cp "$ROOT/README.md" "$APP/README.md"
+cp "$ROOT/LICENSE" "$APP/LICENSE"
 cp "$ROOT/batocera/CamCraze.sh" "$DIST_DIR/bundle/CamCraze.sh"
 cp "$ROOT/batocera/CamCraze.sh.keys" "$DIST_DIR/bundle/CamCraze.sh.keys"
 cp "$ROOT/batocera/gamelist_snippet.xml" "$DIST_DIR/bundle/gamelist_snippet.xml"

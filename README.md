@@ -338,3 +338,9 @@ it up first if you changed it; `highscores.json` is kept.
 * **Gamepad not reacting:** CamCraze uses Batocera's `SDL_GAMECONTROLLERCONFIG` if set;
   otherwise you can place a `gamecontrollerdb.txt` next to the executable. Unmapped pads
   still work through the raw joystick fallback (button 0 = confirm, 1 = back).
+
+## License
+
+Copyright 2026 Bernd Zuther
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
