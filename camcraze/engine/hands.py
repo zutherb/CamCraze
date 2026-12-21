@@ -244,6 +244,75 @@ class MediaPipeHands(HandSource):
         return out
 
 
+class SmoothedHands(HandSource):
+    """Wraps a hand source and steadies each hand (read once per game frame).
+
+    Every new detection goes through a One Euro filter (strong smoothing while the
+    hand rests, little lag when it moves fast); between detections – the Pi finds
+    hands ~10 times a second – the hand glides towards the filtered point instead
+    of jumping."""
+
+    MATCH_PX = 300
+    GLIDE_S = 0.05  # time constant of the glide between detections
+
+    def __init__(self, source: HandSource, min_cutoff: float = 0.6, beta: float = 0.004):
+        self.source = source
+        self.min_cutoff, self.beta = min_cutoff, beta
+        self._tracks: list[dict] = []
+        self._t: float | None = None
+        self._out: list[Hand] = []
+
+    def __getattr__(self, name):  # interval, latency_ms, close … of the wrapped source
+        if name == "source":
+            raise AttributeError(name)
+        return getattr(self.source, name)
+
+    def __setattr__(self, name, value):
+        if name == "interval":
+            self.source.interval = value
+        else:
+            super().__setattr__(name, value)
+
+    def start(self) -> None:
+        self.source.start()
+
+    def stop(self) -> None:
+        self.source.stop()
+
+    def get_hands(self) -> list[Hand]:
+        from .filters import OneEuro
+
+        now = time.monotonic()
+        if self._t is not None and now - self._t < 0.004:  # several calls in one frame
+            return list(self._out)
+        dt = 1 / 60 if self._t is None else now - self._t
+        self._t = now
+        glide = 1 - math.exp(-dt / self.GLIDE_S)
+        free = list(self._tracks)
+        tracks, out = [], []
+        for h in self.source.get_hands():
+            raw = (h.x, h.y, h.tip_x, h.tip_y)
+            best = min(free, key=lambda t: math.dist(t["raw"][:2], raw[:2]), default=None)
+            if best is not None and math.dist(best["raw"][:2], raw[:2]) <= self.MATCH_PX:
+                free.remove(best)
+                tr = best
+                if raw != tr["raw"]:  # a new detection
+                    step = max(1e-3, now - tr["t"])
+                    tr["target"] = [f(v, step) for f, v in zip(tr["filters"], raw)]
+                    tr["raw"], tr["t"] = raw, now
+                tr["pos"] = [p + (g - p) * glide for p, g in zip(tr["pos"], tr["target"])]
+            else:
+                filters = [OneEuro(self.min_cutoff, self.beta) for _ in range(4)]
+                for f, v in zip(filters, raw):
+                    f(v, 0)
+                tr = {"raw": raw, "t": now, "filters": filters, "target": list(raw), "pos": list(raw)}
+            tracks.append(tr)
+            x, y, tx, ty = tr["pos"]
+            out.append(Hand(x, y, h.grab, h.pinch, point=h.point, fist=h.fist, tip_x=tx, tip_y=ty, index=h.index))
+        self._tracks, self._out = tracks, out
+        return list(out)
+
+
 def create_hand_source(app, cfg: HandsConfig) -> HandSource | None:
     """The best available hand source, or None (then games use motion control)."""
     if not cfg.enabled:

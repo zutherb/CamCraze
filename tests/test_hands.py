@@ -491,3 +491,44 @@ def test_hand_rate_follows_the_scene(app, hands):
     start(app, BlockStorm)
     app.step(1 / 60)
     assert hands.interval == 0.0  # the piece follows the hand
+
+
+def test_smoothed_hands_calm_a_resting_hand_and_follow_a_moving_one(monkeypatch):
+    import random
+
+    import numpy as np
+
+    from camcraze.engine import hands as hands_mod
+    from camcraze.engine.hands import Hand, HandSource, SmoothedHands
+
+    class Jittery(HandSource):
+        """New detection 10 times a second (like the Pi), each off by up to 25 px."""
+
+        x = 900.0
+        calls = 0
+        last = None
+
+        def get_hands(self):
+            if self.calls % 6 == 0:
+                self.last = Hand(self.x + random.uniform(-25, 25), 500 + random.uniform(-25, 25), False)
+            self.calls += 1
+            return [self.last]
+
+    clock = [100.0]
+    monkeypatch.setattr(hands_mod.time, "monotonic", lambda: clock[0])
+    src = Jittery()
+    smooth = SmoothedHands(src)
+    random.seed(1)
+    xs, raw = [], []
+    for _ in range(240):  # resting hand, 4 s at 60 fps
+        clock[0] += 1 / 60
+        xs.append(smooth.get_hands()[0].x)
+        raw.append(src.last.x)
+    assert np.std(xs[60:]) < np.std(raw[60:]) / 2
+    for _ in range(30):  # a fast swipe of 1200 px in half a second
+        clock[0] += 1 / 60
+        src.x += 40
+        last = smooth.get_hands()[0].x
+    assert abs(last - src.last.x) < 120  # little lag behind the newest detection
+    smooth.interval = 0.2
+    assert src.interval == 0.2

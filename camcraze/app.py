@@ -129,6 +129,10 @@ class App:
             from .engine.hands import create_hand_source
 
             self._hands = create_hand_source(self, self.config.hands)
+            from .engine.hands import MouseHands, SmoothedHands
+
+            if self._hands is not None and not isinstance(self._hands, MouseHands):
+                self._hands = SmoothedHands(self._hands)  # camera hands jitter; the mouse does not
         return self._hands
 
     def body_source(self):

@@ -387,6 +387,10 @@ it up first if you changed it; `highscores.json` is kept.
 * **Motion too sensitive / not sensitive enough:** press `D` with a keyboard (or start
   with `CAMCRAZE_ARGS="--debug"`) to see the motion mask and hitbox values, then tune
   `motion.threshold` and `motion.sensitivity`. Good lighting and 2–3 m distance help.
+* **Hands imprecise or laggy:** look at the `perf:` lines in the log. If `camera`
+  shows clearly less than 30 fps (e.g. 12.5), the room is too dark: most webcams
+  lengthen the exposure in dim light and drop their frame rate, and the long
+  exposure also blurs moving hands. More light in front of you fixes both.
 * **Gamepad not reacting:** CamCraze uses Batocera's `SDL_GAMECONTROLLERCONFIG` if set;
   otherwise you can place a `gamecontrollerdb.txt` next to the executable. Unmapped pads
   still work through the raw joystick fallback (button 0 = confirm, 1 = back).
