@@ -1,7 +1,10 @@
-"""Block Storm: a falling-block puzzle played with waving hands.
+"""Block Storm: a falling-block puzzle played with your hands on the piece.
 
-Four wave pads next to the well: upper left = turn, lower left = move left,
-lower right = move right, upper right = drop faster. Full rows vanish.
+* wave over the falling piece        → it turns
+* push it sideways / downwards       → it moves / falls faster
+* wave over the HOLD pad             → the piece is put aside (or swapped back)
+
+A ghost piece and guide lines show where it will land. Full rows vanish.
 The pieces are CamCraze's own set of 2 to 5 cells.
 """
 
@@ -14,14 +17,20 @@ import pygame
 
 from ..engine import gfx
 from ..engine.input import Action
+from ..engine.widgets import MotionButton
 from .base import BaseGame
 
 COLS, ROWS = 12, 16
 CELL = 58
-PAD_THRESHOLD = 0.12
-MOVE_REPEAT = 0.22  # seconds between steps while waving at a move pad
-TURN_COOLDOWN = 0.5
+HAND_THRESHOLD = 0.12  # motion over the piece that counts as a hand
+PUSH = 0.4  # smoothed motion direction needed for a push
+DOMINANCE = 1.3  # a push must clearly go one way (sideways vs. down)
+SMOOTH = 8.0  # direction smoothing (1/s): waving back and forth averages out
+TURN_DWELL = 0.35  # waving without a clear direction this long turns the piece
+TURN_COOLDOWN = 0.7
+MOVE_REPEAT = 0.2  # seconds between steps while pushing sideways
 SOFT_DROP_STEP = 0.05
+HOLD_DWELL = 0.6
 ROWS_PER_LEVEL = 8
 ROW_POINTS = {1: 100, 2: 250, 3: 450, 4: 700}
 
@@ -67,6 +76,15 @@ def fall_interval(level: int) -> float:
     return max(0.12, 0.85 * 0.85 ** (level - 1))
 
 
+def classify_push(vx: float, vy: float) -> str | None:
+    """'left', 'right' or 'down' for a smoothed motion direction, None if unclear."""
+    if abs(vx) >= PUSH and abs(vx) >= abs(vy) * DOMINANCE:
+        return "left" if vx < 0 else "right"
+    if vy >= PUSH and vy >= abs(vx) * DOMINANCE:
+        return "down"
+    return None
+
+
 @dataclass
 class Piece:
     name: str
@@ -85,9 +103,9 @@ class BlockStorm(BaseGame):
     subtitle = "Stack blocks by waving!"
     color = gfx.PINK
     instructions = [
-        "Fill whole rows – they vanish and score points!",
-        "Left pads: TURN and LEFT.  Right pads: DROP and RIGHT.",
-        "Wave over a pad – the piece obeys.",
+        "Wave over the falling piece to turn it,",
+        "push it left, right or down with your hand.",
+        "HOLD pad: put a piece aside and swap it back later!",
     ]
     back_gesture_play_factor = 1.3
 
@@ -96,14 +114,10 @@ class BlockStorm(BaseGame):
         self.rng = random.Random()
         bw, bh = COLS * CELL, ROWS * CELL
         self.board = pygame.Rect((self.W - bw) // 2, self.H - bh - 40, bw, bh)
-        side = self.board.left - 60
-        top, mid, bottom = int(self.H * 0.3), int(self.H * 0.63), int(self.H * 0.95)
-        self.pads = {
-            "turn": pygame.Rect(30, top, side, mid - top - 20),
-            "left": pygame.Rect(30, mid, side, bottom - mid),
-            "drop": pygame.Rect(self.W - 30 - side, top, side, mid - top - 20),
-            "right": pygame.Rect(self.W - 30 - side, mid, side, bottom - mid),
-        }
+        side = min(420, self.board.left - 80)
+        self.hold_button = MotionButton((50, int(self.H * 0.36), side, int(self.H * 0.4)), "", gfx.CYAN,
+                                        dwell=HOLD_DWELL, threshold=HAND_THRESHOLD)
+        self.next_box = pygame.Rect(self.W - 50 - side, int(self.H * 0.36), side, int(self.H * 0.4))
         self.reset()
 
     def reset(self) -> None:
@@ -111,10 +125,15 @@ class BlockStorm(BaseGame):
         self.rows_cleared = 0
         self.level = 1
         self.fall_timer = 0.0
-        self.move_timer = {"left": 0.0, "right": 0.0}
+        self.move_timer = 0.0
         self.turn_timer = 0.0
+        self.turn_dwell = 0.0
         self.drop_timer = 0.0
-        self.pad_glow = {k: 0.0 for k in self.pads}
+        self.push_v = [0.0, 0.0]
+        self.hand_on_piece = 0.0  # glow while a hand is on the piece
+        self.held: Piece | None = None
+        self.can_hold = True
+        self.hold_button.reset()
         self.clearing: list[int] = []
         self.clear_timer = 0.0
         self.next = self._random_piece()
@@ -131,11 +150,16 @@ class BlockStorm(BaseGame):
             cells = turn(cells)
         return Piece(name, cells, color)
 
-    def spawn(self) -> None:
-        piece, self.next = self.next, self._random_piece()
+    def spawn(self, piece: Piece | None = None) -> None:
+        if piece is None:
+            piece, self.next = self.next, self._random_piece()
         width = max(x for x, _ in piece.cells) + 1
         piece.x, piece.y = (COLS - width) // 2, 0
         self.piece = piece
+        self.can_hold = True
+        self.push_v = [0.0, 0.0]
+        self.turn_dwell = 0.0
+        self.fall_timer = 0.0
         if not self.fits(piece.blocks()):
             self.piece = None
             self.end_round("STACK OVERFLOW")
@@ -160,6 +184,18 @@ class BlockStorm(BaseGame):
                 self.app.sound.play("click")
                 return True
         return False
+
+    def hold(self) -> bool:
+        """Puts the falling piece aside; brings back the one put aside before. Once per piece."""
+        if not self.piece or not self.can_hold:
+            return False
+        current, back = self.piece, self.held
+        current.x = current.y = 0
+        self.held = current
+        self.app.sound.play("whoosh")
+        self.spawn(back)
+        self.can_hold = False
+        return True
 
     def step_down(self) -> bool:
         """One row down; locks the piece if it cannot fall. True if it moved."""
@@ -200,37 +236,61 @@ class BlockStorm(BaseGame):
             self.move(-1)
         elif action == Action.RIGHT:
             self.move(1)
-        elif action in (Action.UP, Action.CONFIRM):
+        elif action == Action.CONFIRM:
             self.rotate()
+        elif action == Action.UP:
+            self.hold()
         elif action == Action.DOWN:
             self.step_down()
         else:
             return False
         return True
 
-    def _pads(self, dt: float) -> None:
-        active = {k: self.zone_motion(r) >= PAD_THRESHOLD for k, r in self.pads.items()}
-        for k, on in active.items():
-            self.pad_glow[k] = 1.0 if on else max(0.0, self.pad_glow[k] - dt * 3)
-        for k, dx in (("left", -1), ("right", 1)):
-            if active[k]:
-                self.move_timer[k] -= dt
-                if self.move_timer[k] <= 0:
-                    self.move(dx)
-                    self.move_timer[k] = MOVE_REPEAT
-            else:
-                self.move_timer[k] = 0.0
+    def piece_zone(self) -> pygame.Rect:
+        """Screen area of the falling piece plus one cell around it – where the hand goes."""
+        xs = [x for x, _ in self.piece.blocks()]
+        ys = [max(0, y) for _, y in self.piece.blocks()]
+        rect = pygame.Rect(self.board.left + min(xs) * CELL, self.board.top + min(ys) * CELL,
+                           (max(xs) - min(xs) + 1) * CELL, (max(ys) - min(ys) + 1) * CELL)
+        return rect.inflate(2 * CELL, 2 * CELL)
+
+    def _hands(self, dt: float) -> None:
+        if self.hold_button.update(self.app.tracker, dt) and self.hold():
+            return
+        zone = self.piece_zone()
+        motion = self.zone_motion(zone)
+        self.move_timer = max(0.0, self.move_timer - dt)
         self.turn_timer = max(0.0, self.turn_timer - dt)
-        if active["turn"] and self.turn_timer <= 0:
-            self.rotate()
-            self.turn_timer = TURN_COOLDOWN
-        if active["drop"]:
-            self.drop_timer -= dt
+        self.drop_timer = max(0.0, self.drop_timer - dt)
+        if motion < HAND_THRESHOLD:
+            k = min(1.0, dt * 6)
+            self.push_v = [v * (1 - k) for v in self.push_v]
+            self.turn_dwell = 0.0
+            self.hand_on_piece = max(0.0, self.hand_on_piece - dt * 3)
+            return
+        self.hand_on_piece = 1.0
+        vx, vy = self.app.tracker.get_motion_vector(zone)
+        k = min(1.0, dt * SMOOTH)
+        self.push_v = [self.push_v[0] + (vx - self.push_v[0]) * k, self.push_v[1] + (vy - self.push_v[1]) * k]
+        push = classify_push(*self.push_v)
+        if push in ("left", "right"):
+            self.turn_dwell = 0.0
+            if self.move_timer <= 0:
+                self.move(-1 if push == "left" else 1)
+                self.move_timer = MOVE_REPEAT
+        elif push == "down":
+            self.turn_dwell = 0.0
             if self.drop_timer <= 0:
                 self.drop_timer = SOFT_DROP_STEP
                 self.fall_timer = 0.0
                 if self.step_down():
                     self.score += 1
+        else:
+            self.turn_dwell += dt
+            if self.turn_dwell >= TURN_DWELL and self.turn_timer <= 0:
+                self.rotate()
+                self.turn_timer = TURN_COOLDOWN
+                self.turn_dwell = 0.0
 
     # ------------------------------------------------------------ update
     def update_play(self, dt: float) -> None:
@@ -248,7 +308,7 @@ class BlockStorm(BaseGame):
             return
         if self.piece is None:
             return
-        self._pads(dt)
+        self._hands(dt)
         if self.piece is None or self.state != "play":
             return
         self.fall_timer += dt
@@ -289,28 +349,60 @@ class BlockStorm(BaseGame):
                     self.draw_cell(surface, b.left + c * CELL, b.top + r * CELL, CELL, gfx.WHITE if flash else col)
         if self.piece:
             ghost = self._ghost_y()
+            cells = self.piece.blocks()
+            # guide lines from the piece down to its landing place
+            layer = pygame.Surface(b.size, pygame.SRCALPHA)
+            for col in sorted({x for x, _ in cells}):
+                top = max(0, max(y for x, y in cells if x == col) + 1) * CELL
+                bottom = (min(y for x, y in self.piece.blocks(dy=ghost) if x == col)) * CELL
+                if bottom > top:
+                    layer.fill((*self.piece.color, 35), (col * CELL + 6, top, CELL - 12, bottom - top))
+            surface.blit(layer, b.topleft)
             for x, y in self.piece.blocks(dy=ghost):
                 if y >= 0:
-                    self.draw_cell(surface, b.left + x * CELL, b.top + y * CELL, CELL, self.piece.color, 70)
-            for x, y in self.piece.blocks():
+                    self.draw_ghost_cell(surface, b.left + x * CELL, b.top + y * CELL, CELL, self.piece.color)
+            if self.hand_on_piece > 0:
+                zone = self.piece_zone().clip(b.inflate(2 * CELL, 0))
+                gfx.panel(surface, zone, (255, 255, 255, int(30 * self.hand_on_piece)), 18, 4,
+                          gfx.lerp_color(gfx.DARK, gfx.YELLOW, self.hand_on_piece))
+            for x, y in cells:
                 if y >= 0:
                     self.draw_cell(surface, b.left + x * CELL, b.top + y * CELL, CELL, self.piece.color)
-        labels = {"turn": "TURN", "left": "LEFT", "drop": "DROP", "right": "RIGHT"}
-        for k, rect in self.pads.items():
-            glow = self.pad_glow[k]
-            border = gfx.lerp_color((150, 150, 170), gfx.YELLOW, glow)
-            gfx.panel(surface, rect, (0, 0, 0, 110 + int(60 * glow)), 30, 6, border)
-            gfx.draw_text(surface, labels[k], 60, rect.center, border)
+        self._draw_side_box(surface, self.hold_button.rect, "HOLD", self.held,
+                            gfx.CYAN if self.can_hold else (110, 110, 120), self.hold_button.progress)
+        self._draw_side_box(surface, self.next_box, "NEXT", self.next, (200, 200, 210), 0.0)
+
+    @staticmethod
+    def draw_ghost_cell(surface: pygame.Surface, x: int, y: int, size: int, color) -> None:
+        r = pygame.Rect(x + 3, y + 3, size - 6, size - 6)
+        s = pygame.Surface(r.size, pygame.SRCALPHA)
+        pygame.draw.rect(s, (*color, 60), s.get_rect(), border_radius=size // 5)
+        pygame.draw.rect(s, (*color, 230), s.get_rect(), 4, border_radius=size // 5)
+        surface.blit(s, r)
+
+    def _draw_side_box(self, surface: pygame.Surface, rect: pygame.Rect, label: str, piece, color,
+                       progress: float) -> None:
+        gfx.panel(surface, rect, (0, 0, 0, 140), 28, 6, color)
+        gfx.draw_text(surface, label, 56, (rect.centerx, rect.top + 50), color)
+        if piece is not None:
+            w = max(x for x, _ in piece.cells) + 1
+            h = max(y for _, y in piece.cells) + 1
+            size = 52
+            x0 = rect.centerx - w * size // 2
+            y0 = rect.centery + 30 - h * size // 2
+            for cx, cy in piece.cells:
+                self.draw_cell(surface, x0 + cx * size, y0 + cy * size, size, piece.color)
+        elif label == "HOLD":
+            gfx.draw_text(surface, "wave here to", 34, (rect.centerx, rect.centery + 10), (200, 200, 210))
+            gfx.draw_text(surface, "put a piece aside", 34, (rect.centerx, rect.centery + 52), (200, 200, 210))
+        if progress > 0:
+            gfx.progress_ring(surface, (rect.centerx, rect.centery + 30), min(rect.w, rect.h) // 2 - 30,
+                              progress, gfx.YELLOW, 12)
 
     def draw_hud(self, surface: pygame.Surface) -> None:
         super().draw_hud(surface)
-        x = self.board.right + 40
         gfx.draw_text(surface, f"LEVEL {self.level}", 52, (self.W - 40, 40), gfx.CYAN, anchor="topright")
         gfx.draw_text(surface, f"ROWS {self.rows_cleared}", 44, (self.W - 40, 105), gfx.WHITE, anchor="topright")
-        gfx.draw_text(surface, "NEXT", 36, (x + 10, 140), (220, 220, 220), anchor="topleft")
-        size = 34
-        for cx, cy in self.next.cells:
-            self.draw_cell(surface, x + 10 + cx * size, 185 + cy * size, size, self.next.color)
 
     def draw_over_extra(self, surface: pygame.Surface) -> None:
         gfx.draw_text(surface, f"{self.rows_cleared} rows  ·  level {self.level}", 52, (self.W // 2, 740), gfx.WHITE)

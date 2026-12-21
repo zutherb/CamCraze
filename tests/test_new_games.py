@@ -238,19 +238,64 @@ def test_full_rows_are_cleared_and_scored():
     assert block_storm.fall_interval(1) > block_storm.fall_interval(10) >= 0.12
 
 
-def test_wave_pads_move_and_turn_the_piece(app, fake_tracker):
+def test_push_classification():
+    assert block_storm.classify_push(-0.8, 0.1) == "left"
+    assert block_storm.classify_push(0.7, -0.2) == "right"
+    assert block_storm.classify_push(0.1, 0.8) == "down"
+    assert block_storm.classify_push(0.1, -0.8) is None  # upwards does nothing
+    assert block_storm.classify_push(0.5, 0.5) is None  # diagonal is unclear
+    assert block_storm.classify_push(0.1, 0.1) is None  # waving averages out
+
+
+def _bar(game, x=5):
+    game.piece = block_storm.Piece("BAR", block_storm.normalize([(0, 0), (1, 0), (2, 0)]), (0, 200, 255), x, 3)
+    game.fall_timer = -99  # no gravity during the test
+
+
+def test_waving_over_the_piece_turns_it(app, fake_tracker):
     game = start(app, BlockStorm)
-    game.piece.cells, game.piece.x = block_storm.normalize([(0, 0), (1, 0), (2, 0)]), 5
-    fake_tracker.hot = [tuple(game.pads["left"])]
-    run(game, 0.5)
-    assert game.piece.x <= 3
-    fake_tracker.hot = [tuple(game.pads["turn"])]
-    game.update(1 / 60)
+    _bar(game)
+    fake_tracker.hot = [tuple(game.piece_zone())]
+    fake_tracker.vector = (0.0, 0.0)
+    run(game, block_storm.TURN_DWELL + 0.05)
     assert game.piece.cells == [(0, 0), (0, 1), (0, 2)]
+
+
+def test_waving_elsewhere_does_nothing(app, fake_tracker):
+    game = start(app, BlockStorm)
+    _bar(game)
+    fake_tracker.hot = [(game.board.right + 600, 900, 50, 50)]
+    run(game, 1.0)
+    assert game.piece.cells == [(0, 0), (1, 0), (2, 0)] and game.piece.x == 5
+
+
+def test_pushing_the_piece_sideways_and_down(app, fake_tracker):
+    game = start(app, BlockStorm)
+    _bar(game)
+    fake_tracker.hot = [tuple(game.board.inflate(4 * block_storm.CELL, 0))]  # hands over the whole well
+    fake_tracker.vector = (-0.9, 0.0)
+    run(game, 0.6)
+    assert game.piece.x <= 3 and game.piece.cells == [(0, 0), (1, 0), (2, 0)]
+    fake_tracker.vector = (0.0, 0.9)
+    y = game.piece.y
+    run(game, 0.4)
+    assert game.piece is None or game.piece.y > y + 2 and game.score > 0
+
+
+def test_hold_puts_a_piece_aside_and_swaps_back(app, fake_tracker):
+    game = start(app, BlockStorm)
+    first = game.piece
+    coming = game.next
+    fake_tracker.hot = [tuple(game.hold_button.rect)]
+    run(game, block_storm.HOLD_DWELL + 0.05)
+    assert game.held is first and game.piece is coming
+    run(game, block_storm.HOLD_DWELL + 0.05)
+    assert game.held is first and game.piece is coming  # only once per piece
     fake_tracker.hot = []
-    while game.piece.x > 0:
-        assert game.move(-1)
-    assert not game.move(-1)  # wall
+    while game.piece is coming:
+        game.step_down()
+    second = game.piece
+    assert game.hold() and game.piece is first and game.held is second
 
 
 def test_dropping_pieces_fills_and_clears_a_row(app):
@@ -276,6 +321,9 @@ def test_stack_reaching_the_top_ends_the_game(app):
 
 def test_gamepad_controls(app):
     game = start(app, BlockStorm)
+    held = game.piece
+    game.handle_action(Action.UP)
+    assert game.held is held
     x = game.piece.x
     game.handle_action(Action.RIGHT)
     assert game.piece.x == x + 1
