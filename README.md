@@ -68,7 +68,7 @@ dance beat are synthesised with numpy. **No asset files are required.**
 
 | Action | Gesture |
 | --- | --- |
-| Start a game | Wave over its tile in the menu until the ring is full – or, with hand tracking, point your open hand at it (the white ring follows your hand) and pinch thumb and index finger |
+| Start a game | Wave over its tile in the menu until the ring is full – or, with hand tracking, hold your open hand on it until the ring is half full, then pinch thumb and index finger briefly (fists do not count) |
 | Back / Esc | Wave **both hands above your head** (left and right of it) until the ring at the top is full – 1.2 s in menus, 2 s while playing (3 s in Freeze Dance) |
 | … while playing | pauses the game |
 | … while paused / on the game-over screen | back to the main menu |

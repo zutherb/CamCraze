@@ -7,6 +7,7 @@ at a tile and pinching thumb and index finger together.
 
 from __future__ import annotations
 
+import logging
 import math
 
 import pygame
@@ -23,6 +24,10 @@ PER_ROW = 5
 TOP = 278
 ICON = 150
 MENU_DWELL = 1.6
+HAND_AIM = 0.4  # open hand resting on a tile this long arms it ...
+HAND_PINCH = 0.25  # ... then a pinch held this long starts the game
+
+log = logging.getLogger(__name__)
 
 
 def tile_rects(count: int, width: int) -> list[pygame.Rect]:
@@ -51,7 +56,7 @@ class MenuScene(Scene):
         self._confirm_t = 0.0
         self.hands = None
         self.cursors: list = []
-        self.hand_was_open = False
+        self._reset_hand()
 
     def enter(self) -> None:
         self.confirm_quit = False
@@ -61,7 +66,8 @@ class MenuScene(Scene):
         self.hands = self.app.hand_source()
         if self.hands is not None:
             self.hands.start()
-        self.cursors, self.hand_was_open = [], False
+        self.cursors = []
+        self._reset_hand()
 
     def exit(self) -> None:
         if self.hands is not None:
@@ -100,7 +106,7 @@ class MenuScene(Scene):
                 return
             self.app.sound.play("click")
         elif action == Action.CONFIRM:
-            self.start(self.selected)
+            self.start(self.selected, "button")
         elif action == Action.BACK:
             self.open_quit_dialog()
 
@@ -114,7 +120,8 @@ class MenuScene(Scene):
         self._btn_yes.reset()
         self.app.sound.play("click")
 
-    def start(self, index: int) -> None:
+    def start(self, index: int, via: str = "") -> None:
+        log.info("Menu: starting %s (%s)", GAMES[index].title, via or "?")
         self.app.sound.play("go")
         self.app.start_game(GAMES[index])
 
@@ -136,7 +143,7 @@ class MenuScene(Scene):
         if self.hands is not None:
             # with hand tracking only a pinch starts a game – waving is too easily
             # triggered by ordinary body movement
-            self._hand_select()
+            self._hand_select(dt)
             return
         if not self.app.config.menu_motion_select:
             return
@@ -145,34 +152,68 @@ class MenuScene(Scene):
                 self.debug_zones.append((btn.rect, self.app.tracker.get_zone_motion(btn.rect)))
             if btn.update(self.app.tracker, dt):
                 self.selected = i
-                self.start(i)
+                self.start(i, "waving over the tile")
                 return
             if btn.progress > 0.25:
                 self.selected = i
 
-    def _hand_select(self) -> bool:
-        """Open hand over a tile selects it, a pinch starts it. True if a game was started."""
+    def _reset_hand(self) -> None:
+        self.aim_tile: int | None = None
+        self.aim_time = 0.0
+        self.pinch_time = 0.0
+        self.hand_pos: tuple[float, float] | None = None
+
+    @property
+    def hand_progress(self) -> float:
+        """0..1 for the ring on the aimed tile: first half aiming, second half pinching."""
+        if self.aim_tile is None:
+            return 0.0
+        return 0.5 * min(1.0, self.aim_time / HAND_AIM) + 0.5 * min(1.0, self.pinch_time / HAND_PINCH)
+
+    def _pick_hand(self, hands):
+        if self.hand_pos is not None:  # keep following the same hand
+            px, py = self.hand_pos
+            return min(hands, key=lambda h: (h.x - px) ** 2 + (h.y - py) ** 2)
+        return min(hands, key=lambda h: h.y)  # the raised hand, not one hanging at the side
+
+    def _hand_select(self, dt: float) -> bool:
+        """Open hand resting on a tile arms it, then a held pinch starts it.
+
+        Fists do not count (relaxed hands at the side look like fists), and every
+        step needs the hand on the same tile – stray detections start nothing."""
         hands = self.hands.get_hands()
         self.cursors = hands
         if not hands:
-            self.hand_was_open = False
+            self._reset_hand()
             return False
-        hand = min(hands, key=lambda h: (h.x - self.W / 2) ** 2 + (h.y - self.H / 2) ** 2)
-        tile = next((i for i, r in enumerate(self.tiles) if r.inflate(GAP, GAP).collidepoint(hand.x, hand.y)), None)
-        if not hand.grab:
-            self.hand_was_open = True
-            if tile is not None and tile != self.selected:
-                self.selected = tile
-                self.app.sound.play("click")
-            return False
-        # a pinch only counts after the hand was open – a fist carried over from a game does nothing
-        if self.hand_was_open and tile is not None:
-            self.hand_was_open = False
+        hand = self._pick_hand(hands)
+        self.hand_pos = (hand.x, hand.y)
+        tile = next((i for i, r in enumerate(self.tiles) if r.collidepoint(hand.x, hand.y)), None)
+        if tile is None or (tile != self.aim_tile and self.aim_tile is not None):
+            self._reset_hand()
+            self.hand_pos = (hand.x, hand.y)
+            if tile is None:
+                return False
+        if tile != self.selected:
             self.selected = tile
-            self.start(tile)
-            return True
-        self.hand_was_open = False
-        return False
+            self.app.sound.play("click")
+        self.aim_tile = tile
+        pinch = hand.grab and not hand.fist
+        if not hand.grab:
+            self.aim_time += dt
+            self.pinch_time = 0.0
+            return False
+        if not pinch or self.aim_time < HAND_AIM:  # fist, or closed before aiming: start over
+            self.aim_time = self.pinch_time = 0.0
+            return False
+        self.pinch_time += dt
+        if self.pinch_time < HAND_PINCH:
+            return False
+        log.info("Menu: pinch (ratio %.2f) on tile %d at (%d, %d), %d hand(s) seen",
+                 hand.pinch, tile, hand.x, hand.y, len(hands))
+        self._reset_hand()
+        self.start(tile, "pinch")
+        return True
 
     # -------------------------------------------------------------- draw
     def draw(self, surface: pygame.Surface) -> None:
@@ -198,11 +239,12 @@ class MenuScene(Scene):
             else:
                 gfx.draw_text(surface, "FREE PLAY", 34, (r.centerx, r.bottom - 30), gfx.CYAN)
             btn = self.buttons[i]
-            if btn.progress > 0:
-                gfx.progress_ring(surface, (r.centerx, r.top + 95), 82, btn.progress, gfx.YELLOW, 12)
+            progress = self.hand_progress if i == self.aim_tile else btn.progress
+            if progress > 0:
+                gfx.progress_ring(surface, (r.centerx, r.top + 95), 82, progress, gfx.YELLOW, 12)
         hint = "D-pad/arrows: choose   A/Enter: play   Start+Select: quit"
         if self.hands is not None:
-            hint = "Point your open hand at a game and pinch to start   ·   " + hint
+            hint = "Hold your open hand on a game, then pinch to start   ·   " + hint
         elif self.app.config.menu_motion_select:
             hint = "Wave over a game to start it   ·   " + hint
         gfx.draw_text(surface, hint, 34, (cx, self.H - 82), (230, 230, 230))

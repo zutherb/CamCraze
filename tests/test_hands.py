@@ -296,35 +296,69 @@ def test_aspect_ratio_is_respected():
 
 
 # ---------------------------------------------------------------- menu
-def test_menu_open_hand_selects_and_pinch_starts(app, hands):
-    from camcraze.menu import MenuScene
-
+def _menu(app, hands):
     menu = app.scene
     menu.enter()  # the app opened the menu before the test installed its hand source
-    assert isinstance(menu, MenuScene) and hands.started
     for _ in range(70):  # grace period
         menu.update(1 / 60)
-    tile = menu.tiles[3]
-    hands.hands = [Hand(*tile.center, False)]
-    menu.update(1 / 60)
-    assert menu.selected == 3 and app.scene is menu
-    hands.hands = [Hand(*tile.center, True)]
-    menu.update(1 / 60)
-    from camcraze.games import GAMES
+    return menu
 
+
+def _hold(menu, hands, hand_list, seconds):
+    hands.hands = hand_list
+    for _ in range(max(1, round(seconds * 60))):
+        menu.update(1 / 60)
+
+
+def test_menu_aim_then_pinch_starts(app, hands):
+    from camcraze.games import GAMES
+    from camcraze.menu import HAND_AIM, HAND_PINCH, MenuScene
+
+    menu = _menu(app, hands)
+    assert isinstance(menu, MenuScene) and hands.started
+    x, y = menu.tiles[3].center
+    _hold(menu, hands, [Hand(x, y, False)], HAND_AIM + 0.05)
+    assert menu.selected == 3 and app.scene is menu
+    _hold(menu, hands, [Hand(x, y, True)], HAND_PINCH / 2)
+    assert app.scene is menu  # a short pinch is not enough
+    _hold(menu, hands, [Hand(x, y, True)], HAND_PINCH)
     assert isinstance(app.scene, GAMES[3])
 
 
-def test_menu_ignores_a_hand_that_arrives_closed(app, hands):
-    from camcraze.menu import MenuScene
+def test_menu_pinch_without_aiming_does_nothing(app, hands):
+    menu = _menu(app, hands)
+    x, y = menu.tiles[2].center
+    _hold(menu, hands, [Hand(x, y, False)], 0.1)  # passes over the tile
+    _hold(menu, hands, [Hand(x, y, True)], 1.0)
+    assert app.scene is menu
 
-    menu = app.scene
-    menu.enter()
-    for _ in range(70):
-        menu.update(1 / 60)
-    hands.hands = [Hand(*menu.tiles[2].center, True)]
-    for _ in range(10):
-        menu.update(1 / 60)
+
+def test_menu_ignores_fists(app, hands):
+    """Relaxed hands hanging at the side look like fists to the tracker."""
+    from camcraze.menu import HAND_AIM
+
+    menu = _menu(app, hands)
+    x, y = menu.tiles[6].center
+    _hold(menu, hands, [Hand(x, y, False)], HAND_AIM + 0.1)
+    _hold(menu, hands, [Hand(x, y, True, fist=True)], 1.0)
+    assert app.scene is menu
+
+
+def test_menu_follows_the_raised_hand(app, hands):
+    from camcraze.menu import HAND_AIM
+
+    menu = _menu(app, hands)
+    up, down = menu.tiles[1].center, menu.tiles[8].center
+    _hold(menu, hands, [Hand(*down, False), Hand(*up, False)], HAND_AIM)
+    assert menu.selected == 1
+
+
+def test_menu_moving_to_another_tile_restarts_aiming(app, hands):
+    from camcraze.menu import HAND_AIM
+
+    menu = _menu(app, hands)
+    _hold(menu, hands, [Hand(*menu.tiles[0].center, False)], HAND_AIM + 0.1)
+    _hold(menu, hands, [Hand(*menu.tiles[1].center, True)], 1.0)  # pinched while moving over
     assert app.scene is menu
 
 
