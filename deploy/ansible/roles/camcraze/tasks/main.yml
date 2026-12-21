@@ -90,3 +90,4 @@
     name: camcraze.service
     enabled: "{{ camcraze_enable_at_boot }}"
     daemon_reload: true
+  when: not ansible_check_mode  # the unit file does not exist yet in a dry run
