@@ -65,6 +65,8 @@ class App:
         self.clock = pygame.time.Clock()
         self.fps = 0.0
         self.frame_ms = 0.0
+        self._perf = {"frames": 0, "update": 0.0, "background": 0.0, "draw": 0.0, "present": 0.0}
+        self._perf_t0 = time.perf_counter()
         self._last_frame_id = -1
         self._bg_frame: np.ndarray | None = None
         self._pointer_down = False
@@ -158,17 +160,20 @@ class App:
         self.update_pointer(dt)
         scene = self.scene
         scene.debug_zones.clear()
+        t_update = time.perf_counter()
         scene.update(dt)
         scene = self.scene  # update() may switch scenes
         gesture = self.update_gesture(dt)
         scene = self.scene
 
+        t_bg = time.perf_counter()
         frame_id, frame = self.camera.get_frame()
         if frame is not None and frame_id != self._last_frame_id:
             self._last_frame_id = frame_id
             self._bg_frame = scene.process_background(frame)
         self.display.set_background(self._bg_frame, frame_id)
 
+        t_draw = time.perf_counter()
         surface = self.display.begin(scene.tint)
         scene.draw(surface)
         if gesture:
@@ -177,8 +182,33 @@ class App:
             self.pointer.draw(surface)
         if self.debug:
             self.draw_debug(surface)
+        t_present = time.perf_counter()
         self.display.present()
-        self.frame_ms = (time.perf_counter() - t0) * 1000.0
+        t_end = time.perf_counter()
+        self.frame_ms = (t_end - t0) * 1000.0
+        self._log_perf(t_bg - t_update + (t_update - t0), t_draw - t_bg, t_present - t_draw, t_end - t_present)
+
+    def _log_perf(self, update: float, background: float, draw: float, present: float) -> None:
+        """Every 10 s one line with the frame rate and where the time goes (for slow machines)."""
+        p = self._perf
+        p["frames"] += 1
+        p["update"] += update
+        p["background"] += background
+        p["draw"] += draw
+        p["present"] += present
+        elapsed = time.perf_counter() - self._perf_t0
+        if elapsed < 10.0:
+            return
+        n = p["frames"]
+        src = self.pointer.source
+        log.info("perf: %.1f fps, per frame update %.1f ms, background %.1f ms, draw %.1f ms, present %.1f ms; "
+                 "camera %.1f fps; hands %s; scene %s",
+                 n / elapsed, *(1000 * p[k] / n for k in ("update", "background", "draw", "present")),
+                 self.camera.fps,
+                 f"{getattr(src, 'latency_ms', 0):.0f} ms per detection" if src else "off",
+                 type(self.scene).__name__)
+        self._perf = {k: 0 if k == "frames" else 0.0 for k in p}
+        self._perf_t0 = time.perf_counter()
 
     def update_pointer(self, dt: float) -> None:
         """Hand tracking runs for the whole session once available; it drives the air click."""
@@ -188,6 +218,9 @@ class App:
                 return
             source.start()
             self.pointer.source = source
+        rate = self.scene.hand_rate()
+        if hasattr(self.pointer.source, "interval"):
+            self.pointer.source.interval = 1.0 / rate if rate < 30 else 0.0
         self.pointer.update(dt)
 
     def update_gesture(self, dt: float) -> tuple[str, float] | None:

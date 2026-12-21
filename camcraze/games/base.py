@@ -75,6 +75,10 @@ class BaseGame(Scene):
     #: arm-waving above the head, like Freeze Dance, use a larger value)
     back_gesture_play_factor = 1.0
 
+    def hand_rate(self) -> float:
+        # while playing, hands only matter for the "both hands up" pause gesture
+        return 5.0 if self.state == "play" else 30.0
+
     def back_gesture(self) -> tuple[str, float] | None:
         if self.state == "play":
             return ("PAUSE", self.back_gesture_play_factor) if self.pausable else None

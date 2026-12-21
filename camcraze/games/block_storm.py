@@ -162,6 +162,9 @@ class BlockStorm(BaseGame):
         self.instructions = self.grab_instructions if self.hands else self.motion_instructions
         super().enter()
 
+    def hand_rate(self) -> float:
+        return 30.0  # the piece follows the hand
+
     def shows_pointer(self) -> bool:
         return not (self.hands is not None and self.state == "play")  # it draws its own hands
 

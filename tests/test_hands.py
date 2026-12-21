@@ -317,7 +317,7 @@ def test_pointer_click_needs_aim_then_pinch(hands):
     hands.hands = [Hand(500, 400, False)]
     for _ in range(int(AIM_TIME * 60) + 2):
         p.update(1 / 60)
-    assert 0.45 <= p.progress <= 0.55 and p.click is None
+    assert 0.45 <= p.primary.progress <= 0.55 and p.click is None
     hands.hands = [Hand(505, 404, True)]
     clicks = []
     for _ in range(int(PINCH_TIME * 60) + 2):
@@ -347,11 +347,31 @@ def test_pointer_ignores_fists_quick_pinches_and_moving_hands(hands):
     assert not run(Hand(1000, 400, True), 60)
 
 
-def test_pointer_follows_the_raised_hand(hands):
+def test_two_hands_do_not_block_each_other(hands):
     p = HandPointer(hands)
-    hands.hands = [Hand(300, 900, False), Hand(800, 300, False)]
-    p.update(1 / 60)
-    assert p.pos == (800, 300)
+    left, right = Hand(400, 500, False), Hand(1400, 300, False)
+    clicks = []
+    for k in range(int((AIM_TIME + PINCH_TIME) * 60) + 10):
+        moving = Hand(1400 + 40 * (k % 2) * 3, 300, False)  # the other hand keeps moving
+        pinch = k > AIM_TIME * 60 + 2
+        hands.hands = [Hand(400, 500, pinch), moving]
+        p.update(1 / 60)
+        clicks.append(p.click)
+    assert [c for c in clicks if c] == [(400, 500)]  # the lower hand clicked although the raised one moved
+    assert len(p.tracks) == 2
+
+
+def test_either_hand_can_click(hands):
+    p = HandPointer(hands)
+    for who in ((400, 500), (1400, 300)):
+        other = (1400, 300) if who == (400, 500) else (400, 500)
+        clicks = []
+        for k in range(int((AIM_TIME + PINCH_TIME) * 60) + 30):
+            pinch = AIM_TIME * 60 + 2 < k < AIM_TIME * 60 + 2 + PINCH_TIME * 60 + 5
+            hands.hands = [Hand(*who, pinch), Hand(*other, False)]
+            p.update(1 / 60)
+            clicks.append(p.click)
+        assert who in [c for c in clicks if c]
 
 
 def test_menu_air_click_starts_a_game(app, hands):
@@ -433,3 +453,22 @@ def test_mediapipe_keeps_working_after_stop_and_start():
             src.stop()
     finally:
         src.close()
+
+
+def test_hand_rate_follows_the_scene(app, hands):
+    from camcraze.engine.input import Action
+
+    hands.interval = 0.0
+    app.step(1 / 60)
+    assert hands.interval == 0.0  # menu: full rate
+    from camcraze.games import FruitSlice
+
+    game = start(app, FruitSlice)
+    app.step(1 / 60)
+    assert hands.interval == pytest.approx(0.2)  # playing a motion game: only the pause gesture
+    app.dispatch(Action.PAUSE)
+    app.step(1 / 60)
+    assert game.state == "paused" and hands.interval == 0.0
+    start(app, BlockStorm)
+    app.step(1 / 60)
+    assert hands.interval == 0.0  # the piece follows the hand

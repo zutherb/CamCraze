@@ -40,6 +40,10 @@ class Scene:
     def draw(self, surface: pygame.Surface) -> None:
         pass
 
+    def hand_rate(self) -> float:
+        """Hand detections per second this scene needs (menus: as many as possible)."""
+        return 30.0
+
     def shows_pointer(self) -> bool:
         """Whether the app draws the hand cursor over this scene."""
         return True

@@ -175,7 +175,10 @@ class Display:
         frame_rgb = np.ascontiguousarray(frame_rgb)
         h, w = frame_rgb.shape[:2]
         if self.mode == "gpu":
-            surf = pygame.image.frombuffer(frame_rgb, (w, h), "RGB")
+            # the texture stores B,G,R,A: converting with OpenCV (SIMD) and uploading 32-bit
+            # pixels is about twice as fast as letting SDL convert packed RGB
+            bgra = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2BGRA)
+            surf = pygame.image.frombuffer(bgra, (w, h), "BGRA")
             if self._cam_tex is None or self._bg_size != (w, h):
                 self._cam_tex = self._Texture(self.renderer, (w, h), streaming=True, scale_quality=1)
                 self._bg_size = (w, h)

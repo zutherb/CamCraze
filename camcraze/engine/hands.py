@@ -147,6 +147,7 @@ class MediaPipeHands(HandSource):
         self._lock = threading.Lock()
         self._t0 = time.monotonic()
         self._last_ts = -1
+        self.interval = 0.0  # minimum seconds between two detections (0 = every camera frame)
         self._running = False
         self._thread: threading.Thread | None = None
         self.latency_ms = 0.0
@@ -195,6 +196,7 @@ class MediaPipeHands(HandSource):
             last_id = frame_id
             self._aspect = frame.shape[1] / frame.shape[0]
             start = time.perf_counter()
+            self._busy_until = start + self.interval
             try:
                 image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=np.ascontiguousarray(frame))
                 result = self._landmarker.detect_for_video(image, self._next_timestamp())
@@ -204,6 +206,9 @@ class MediaPipeHands(HandSource):
                 continue
             self._publish(result.hand_landmarks)
             self.latency_ms = (time.perf_counter() - start) * 1000
+            rest = self._busy_until - time.perf_counter()
+            if rest > 0:  # throttled: leave the CPU to the game
+                time.sleep(rest)
 
     def _publish(self, all_landmarks) -> None:
         w, h = self.screen
