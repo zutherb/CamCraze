@@ -194,9 +194,9 @@ def test_pinch_over_hold_puts_the_piece_aside(game, hands):
     assert game.held is first and game.piece is not first
 
 
-def test_hand_tracking_stops_when_leaving(app, game, hands):
+def test_hand_tracking_keeps_running_for_the_menu(app, game, hands):
     app.go_to_menu()
-    assert not hands.started
+    assert hands.started and app.scene.hands is hands
 
 
 # ---------------------------------------------------------------- real MediaPipe
@@ -293,3 +293,36 @@ def test_aspect_ratio_is_respected():
     lms[0], lms[9] = SimpleNamespace(x=0.5, y=0.8, z=0.0), SimpleNamespace(x=0.5, y=0.6, z=0.0)  # palm 0.2 high
     lms[4], lms[8] = SimpleNamespace(x=0.45, y=0.5, z=0.0), SimpleNamespace(x=0.55, y=0.5, z=0.0)  # 0.1 wide
     assert pinch_ratio(lms, 16 / 9) == pytest.approx(0.1 * 16 / 9 / 0.2)
+
+
+# ---------------------------------------------------------------- menu
+def test_menu_open_hand_selects_and_pinch_starts(app, hands):
+    from camcraze.menu import MenuScene
+
+    menu = app.scene
+    menu.enter()  # the app opened the menu before the test installed its hand source
+    assert isinstance(menu, MenuScene) and hands.started
+    for _ in range(70):  # grace period
+        menu.update(1 / 60)
+    tile = menu.tiles[3]
+    hands.hands = [Hand(*tile.center, False)]
+    menu.update(1 / 60)
+    assert menu.selected == 3 and app.scene is menu
+    hands.hands = [Hand(*tile.center, True)]
+    menu.update(1 / 60)
+    from camcraze.games import GAMES
+
+    assert isinstance(app.scene, GAMES[3])
+
+
+def test_menu_ignores_a_hand_that_arrives_closed(app, hands):
+    from camcraze.menu import MenuScene
+
+    menu = app.scene
+    menu.enter()
+    for _ in range(70):
+        menu.update(1 / 60)
+    hands.hands = [Hand(*menu.tiles[2].center, True)]
+    for _ in range(10):
+        menu.update(1 / 60)
+    assert app.scene is menu
