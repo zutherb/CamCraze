@@ -2,10 +2,9 @@
 
 With hand tracking (MediaPipe, or the mouse without camera):
 
-* grab (pinch or fist) and move      → the piece follows your hand, pulling down drops it
-* point with one finger at the well   → it turns ("press")
-* point at / grab inside the HOLD box → the piece is put aside (or swapped back)
-* a quick grab without moving ("click") → it turns, too
+* open hand, move it                 → the piece follows left / right, moving down drops it
+* pinch thumb and index (or a fist)  → it turns, once per pinch; it holds still meanwhile
+* pinch over the HOLD box            → the piece is put aside (or swapped back)
 
 Without hand tracking, plain motion control:
 
@@ -43,12 +42,10 @@ SOFT_DROP_STEP = 0.06
 MOVE_DELAY = 0.12  # a hand beside the piece must stay this long before it walks
 DROP_DELAY = 0.3  # ... below the piece before it drops (the body is usually below the piece)
 HOLD_DWELL = 0.6
-# grab control (hand tracking)
+# hand control (hand tracking): open hand steers, pinch turns
 DRAG_GAIN = 1.3  # piece columns per cell of hand movement
-CLICK_MAX = 0.4  # a grab shorter than this without moving the piece is a click
-LOST_GRACE = 0.25  # tracking may lose the hand for a moment during a drag
-PRESS_HOLD = 0.08  # pointing must last this long to count as a press (filters flicker)
-PRESS_REARM = 0.15  # ... and stop this long before the next press
+LOST_GRACE = 0.25  # tracking may lose the hand for a moment
+PINCH_SETTLE = 0.12  # after a pinch the hand opens and jumps a bit – steering waits this long
 ROWS_PER_LEVEL = 8
 ROW_POINTS = {1: 100, 2: 250, 3: 450, 4: 700}
 
@@ -139,9 +136,9 @@ class BlockStorm(BaseGame):
     back_gesture_play_factor = 1.3
     motion_instructions = instructions
     grab_instructions = [
-        "Grab with a pinch or a fist and move – the piece follows!",
-        "Pull it down to drop it.  Quick grab (click) or point a finger: it turns.",
-        "Point at HOLD to put a piece aside.",
+        "Open hand: move it and the piece follows – down drops it.",
+        "Pinch thumb and finger together: the piece turns.",
+        "Pinch over HOLD to put a piece aside.",
     ]
 
     def __init__(self, app):
@@ -183,16 +180,12 @@ class BlockStorm(BaseGame):
         self.intent_time = 0.0
         self.cursors: list = []
         self._last_hand = (0.0, 0.0)
-        self.grabbing = False
-        self.grab_spent = False  # the dragged piece landed – wait for the hand to open
-        self.grab_from = (0.0, 0.0, 0, 0)  # hand x, y and piece x, y when the grab started
-        self.grab_time = 0.0
-        self.dragged = False
+        self.pinched = False
+        self.anchor = None  # (hand x, piece x, piece) where steering started
+        self.last_y: float | None = None
+        self.down = 0.0  # hand movement downwards not yet turned into rows
+        self.settle = 0.0
         self.lost = 0.0
-        self.clock = 0.0
-        self.point_time = 0.0
-        self.unpoint_time = 1.0
-        self.press_armed = True
         self.press_flash = 0.0
         self.held: Piece | None = None
         self.can_hold = True
@@ -327,101 +320,65 @@ class BlockStorm(BaseGame):
                     best, best_v = (c, r), row[c]
         return best
 
-    # ------------------------------------------------------- grab control
+    # ------------------------------------------------------- hand control
     def _pick_hand(self, hands):
         if not hands:
             return None
-        if self.grabbing:  # keep following the hand that holds the piece
-            ox, oy = self._last_hand
-            return min(hands, key=lambda h: (h.x - ox) ** 2 + (h.y - oy) ** 2)
-        grabbing = [h for h in hands if h.grab]
-        pool = grabbing or hands
-        cx, cy = self.board.center
-        return min(pool, key=lambda h: (h.x - cx) ** 2 + (h.y - cy) ** 2)
-
-    def _presses(self, hands, dt: float) -> None:
-        """One-finger press: turns the piece over the well, puts it aside over HOLD."""
-        self.press_flash = max(0.0, self.press_flash - dt)
-        pointer = next((h for h in hands if h.point), None)
-        if pointer is None:
-            self.point_time = 0.0
-            self.unpoint_time += dt
-            if self.unpoint_time >= PRESS_REARM:
-                self.press_armed = True
-            return
-        self.unpoint_time = 0.0
-        self.point_time += dt
-        if not self.press_armed or self.point_time < PRESS_HOLD:
-            return
-        self.press_armed = False
-        tip = (pointer.tip_x, pointer.tip_y)
-        if self.hold_button.rect.collidepoint(tip):
-            self.hold()
-        elif self.board.inflate(2 * CELL, 2 * CELL).collidepoint(tip) and self.rotate():
-            self.press_flash = 0.25
-            self.particles.burst(tip[0], tip[1], gfx.YELLOW, 12, 300, 6, 0.35, 0)
+        ox, oy = self._last_hand if self.anchor or self.pinched else self.board.center
+        return min(hands, key=lambda h: (h.x - ox) ** 2 + (h.y - oy) ** 2)
 
     def _grab_control(self, dt: float) -> None:
-        self.clock += dt
+        """Open hand steers the piece, a pinch turns it (or puts it aside over HOLD)."""
+        self.press_flash = max(0.0, self.press_flash - dt)
+        self.settle = max(0.0, self.settle - dt)
         hands = self.hands.get_hands()
         self.cursors = hands
-        self._presses(hands, dt)
-        if self.piece is None:
-            return
         hand = self._pick_hand(hands)
-        if hand is None and self.grabbing:
+        if hand is None:
             self.lost += dt
-            if self.lost < LOST_GRACE:
-                return
+            if self.lost >= LOST_GRACE:
+                self.anchor, self.last_y, self.pinched = None, None, False
+            return
         self.lost = 0.0
-        closed = hand is not None and hand.grab
-        if closed and not self.grabbing:
-            self._grab_start(hand)
-        elif closed and self.grabbing:
-            self._drag(hand)
-        elif not closed and self.grabbing:
-            self._grab_end()
-        if hand is not None:
-            self._last_hand = (hand.x, hand.y)
+        self._last_hand = (hand.x, hand.y)
+        if hand.grab:
+            if not self.pinched:
+                self.pinched = True
+                self._pinch(hand)
+            self.anchor, self.last_y = None, None  # steering starts afresh after the pinch
+            return
+        if self.pinched:
+            self.pinched, self.settle = False, PINCH_SETTLE
+        if self.settle > 0 or self.piece is None:
+            return
+        self._steer(hand)
 
-    def _grab_start(self, hand) -> None:
-        self.grabbing, self._last_hand = True, (hand.x, hand.y)
-        self.grab_time, self.dragged = self.clock, False
+    def _pinch(self, hand) -> None:
         if self.hold_button.rect.collidepoint(hand.x, hand.y):
-            self.grab_spent = True
             self.hold()
-            return
-        self.grab_spent = self.piece is None
-        if self.piece is None:
-            return
-        self.grab_from = (hand.x, hand.y, self.piece.x, self.piece.y)
-
-    def _drag(self, hand) -> None:
-        if self.grab_spent or self.piece is None:
-            return
-        hx, hy, px, py = self.grab_from
-        target_x = px + round((hand.x - hx) / CELL * DRAG_GAIN)
-        target_y = py + int((hand.y - hy) / CELL * DRAG_GAIN)
-        while self.piece and self.piece.x != target_x:
-            if not self.move(1 if target_x > self.piece.x else -1):
-                break
-            self.dragged = True
-        while self.piece and self.piece.y < target_y:
-            self.fall_timer = 0.0
-            self.dragged = True
-            if not self.step_down():
-                self.grab_spent = True  # landed – the next piece waits for a new grab
-                break
-            self.score += 1
-
-    def _grab_end(self) -> None:
-        was_click = not self.dragged and not self.grab_spent and self.clock - self.grab_time <= CLICK_MAX
-        if was_click and self.rotate():  # grab and let go at once, like a mouse click
+        elif self.rotate():
             self.press_flash = 0.25
-            hx, hy = self._last_hand
-            self.particles.burst(hx, hy, gfx.YELLOW, 12, 300, 6, 0.35, 0)
-        self.grabbing = False
-        self.grab_spent = False
+            self.particles.burst(hand.x, hand.y, gfx.YELLOW, 12, 300, 6, 0.35, 0)
+
+    def _steer(self, hand) -> None:
+        piece = self.piece
+        if self.anchor is None or self.anchor[2] is not piece:
+            self.anchor, self.last_y, self.down = (hand.x, piece.x, piece), hand.y, 0.0
+            return
+        hx, px, _ = self.anchor
+        target_x = px + round((hand.x - hx) / CELL * DRAG_GAIN)
+        while self.piece is piece and piece.x != target_x:
+            if not self.move(1 if target_x > piece.x else -1):
+                break
+        # downwards: only the movement counts (gravity moves the piece, too)
+        self.down = max(0.0, self.down + (hand.y - self.last_y) / CELL * DRAG_GAIN)
+        self.last_y = hand.y
+        while self.down >= 1.0 and self.piece is piece:
+            self.down -= 1.0
+            self.fall_timer = 0.0
+            if not self.step_down():
+                break  # landed – the next piece starts with fresh steering
+            self.score += 1
 
     def _hands(self, dt: float) -> None:
         if self.hold_button.update(self.app.tracker, dt) and self.hold():
@@ -528,7 +485,7 @@ class BlockStorm(BaseGame):
                     self.draw_cell(surface, b.left + x * CELL, b.top + y * CELL, CELL, self.piece.color)
             if self.hands is None:
                 self._draw_hand(surface, cells)
-            elif self.grabbing and not self.grab_spent:
+            elif self.anchor is not None and self.anchor[2] is self.piece:
                 xs = [x for x, _ in cells]
                 ys = [max(0, y) for _, y in cells]
                 box = pygame.Rect(b.left + min(xs) * CELL - 6, b.top + min(ys) * CELL - 6,
@@ -547,14 +504,8 @@ class BlockStorm(BaseGame):
                 state = "POINT" if hand.point else "GRAB" if hand.grab else "OPEN"
                 gfx.draw_text(surface, f"{state}  pinch {hand.pinch:.2f}  index {hand.index:.2f}", 30,
                               (pos[0], pos[1] + 70), gfx.WHITE)
-            if hand.point:
-                tip = (int(hand.tip_x), int(hand.tip_y))
-                r = 26 + int(30 * self.press_flash)
-                pygame.draw.circle(surface, gfx.CYAN, tip, r, 6)
-                pygame.draw.circle(surface, gfx.CYAN, tip, 9)
-                continue
             if hand.grab:
-                pygame.draw.circle(surface, gfx.YELLOW, pos, 30)
+                pygame.draw.circle(surface, gfx.YELLOW, pos, 30 + int(40 * self.press_flash))
                 pygame.draw.circle(surface, gfx.DARK, pos, 30, 4)
             else:
                 pygame.draw.circle(surface, gfx.WHITE, pos, 38, 6)
@@ -604,7 +555,7 @@ class BlockStorm(BaseGame):
             for cx, cy in piece.cells:
                 self.draw_cell(surface, x0 + cx * size, y0 + cy * size, size, piece.color)
         elif label == "HOLD":
-            gfx.draw_text(surface, "point here to" if self.hands else "wave here to", 34,
+            gfx.draw_text(surface, "pinch here to" if self.hands else "wave here to", 34,
                           (rect.centerx, rect.centery + 10), (200, 200, 210))
             gfx.draw_text(surface, "put a piece aside", 34, (rect.centerx, rect.centery + 52), (200, 200, 210))
         if progress > 0:

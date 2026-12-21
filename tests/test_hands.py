@@ -109,62 +109,70 @@ def test_block_storm_uses_grab_mode_and_starts_tracking(game, hands):
     assert game.instructions is BlockStorm.grab_instructions
 
 
-def test_grab_and_drag_moves_the_piece(game, hands):
+FLAT = [(0, 0), (1, 0), (2, 0), (3, 0)]
+UPRIGHT = [(0, 0), (0, 1), (0, 2), (0, 3)]
+STEP_X = CELL / block_storm.DRAG_GAIN  # hand movement for one column / row
+
+
+def test_open_hand_steers_left_and_right(game, hands):
     x0, y0 = 900, 400
-    step(game, hands, x0, y0, False)
-    step(game, hands, x0, y0, True)  # grab
-    assert game.grabbing
-    step(game, hands, x0 - 3 * CELL / block_storm.DRAG_GAIN, y0, True, 0.1)
+    step(game, hands, x0, y0, False, 0.05)  # hand appears: steering anchored, nothing moves
+    assert game.piece.x == 4
+    step(game, hands, x0 - 3 * STEP_X, y0, False, 0.1)
     assert game.piece.x == 1
-    step(game, hands, x0 + 2 * CELL / block_storm.DRAG_GAIN, y0, True, 0.1)
+    step(game, hands, x0 + 2 * STEP_X, y0, False, 0.1)
     assert game.piece.x == 6
-    step(game, hands, x0 + 2 * CELL / block_storm.DRAG_GAIN, y0, False)  # let go
-    assert not game.grabbing
-    step(game, hands, x0 - 5 * CELL, y0, False, 0.3)  # open hand does nothing
+    hands.hands = []
+    for _ in range(30):
+        game.update(1 / 60)
+    step(game, hands, x0 - 5 * STEP_X, y0, False, 0.1)  # hand back after a while: re-anchored
     assert game.piece.x == 6
 
 
-def test_pulling_down_drops_and_landing_needs_a_new_grab(game, hands):
-    step(game, hands, 900, 300, True)
-    step(game, hands, 900, 300 + 20 * CELL, True, 0.1)  # far down: lands
-    assert game.grab_spent and game.score > 0
+def test_moving_the_open_hand_down_drops(game, hands):
+    step(game, hands, 900, 300, False, 0.05)
+    y = game.piece.y
+    step(game, hands, 900, 300 + 3 * STEP_X + 5, False, 0.1)
+    assert game.piece.y == y + 3 and game.score > 0
+    step(game, hands, 900, 200, False, 0.1)  # moving up does not lift it ...
+    step(game, hands, 900, 200 + STEP_X + 5, False, 0.1)  # ... and only new downward movement counts
+    assert game.piece.y == y + 4
+
+
+def test_landing_starts_the_next_piece_with_fresh_steering(game, hands):
+    step(game, hands, 900, 100, False, 0.05)
+    step(game, hands, 900, 100 + 20 * STEP_X, False, 0.1)  # far down: lands
     for _ in range(40):
         game.update(1 / 60)
     new = game.piece
-    step(game, hands, 600, 300 + 20 * CELL, True, 0.2)  # still closed: the new piece stays
-    assert game.piece is new and new.x == (block_storm.COLS - (max(x for x, _ in new.cells) + 1)) // 2
+    y = new.y
+    step(game, hands, 900, 100 + 20 * STEP_X, False, 0.2)  # hand stays low: the new piece stays up
+    assert game.piece is new and new.y == y
 
 
-def test_quick_grab_click_turns(game, hands):
-    step(game, hands, 900, 400, False)
-    step(game, hands, 900, 400, True, 0.15)
-    assert game.piece.cells == [(0, 0), (1, 0), (2, 0), (3, 0)]  # nothing while held
-    step(game, hands, 900, 400, False)
-    assert game.piece.cells == [(0, 0), (0, 1), (0, 2), (0, 3)]  # let go quickly: turned
-
-
-def test_long_grabs_and_drags_do_not_turn(game, hands):
-    step(game, hands, 900, 400, True, block_storm.CLICK_MAX + 0.2)  # held too long
-    step(game, hands, 900, 400, False, 0.1)
-    assert game.piece.cells == [(0, 0), (1, 0), (2, 0), (3, 0)]
-    step(game, hands, 900, 400, True, 0.05)
-    step(game, hands, 900 + 2 * CELL, 400, True, 0.05)  # quick, but the piece moved
-    step(game, hands, 900 + 2 * CELL, 400, False, 0.1)
-    assert game.piece.cells == [(0, 0), (1, 0), (2, 0), (3, 0)]
-
-
-def test_short_tracking_dropout_keeps_the_grab(game, hands):
+def test_pinch_turns_once_and_holds_the_piece_still(game, hands):
+    step(game, hands, 900, 400, False, 0.05)
     step(game, hands, 900, 400, True)
+    assert game.piece.cells == UPRIGHT
+    x = game.piece.x
+    step(game, hands, 900 + 4 * STEP_X, 400, True, 0.3)  # still pinched: no second turn, no move
+    assert game.piece.cells == UPRIGHT and game.piece.x == x
+    step(game, hands, 900 + 4 * STEP_X, 400, False, 0.3)  # opening: steering starts afresh
+    assert game.piece.x == x
+    step(game, hands, 900 + 4 * STEP_X, 400, True)
+    assert game.piece.cells == FLAT  # second pinch
+
+
+def test_short_tracking_dropout_keeps_steering(game, hands):
+    step(game, hands, 900, 400, False, 0.05)
     hands.hands = []
     for _ in range(int(block_storm.LOST_GRACE * 60) - 3):
         game.update(1 / 60)
-    assert game.grabbing
-    for _ in range(10):
-        game.update(1 / 60)
-    assert not game.grabbing
+    step(game, hands, 900 - 2 * STEP_X, 400, False, 0.05)
+    assert game.piece.x == 2
 
 
-def test_grab_in_hold_box(game, hands):
+def test_pinch_over_hold_puts_the_piece_aside(game, hands):
     first = game.piece
     hx, hy = game.hold_button.rect.center
     step(game, hands, hx, hy, True)
@@ -228,53 +236,7 @@ def test_mediapipe_end_to_end_on_photos():
         src.close()
 
 
-# ---------------------------------------------------------------- one-finger press
-def point(game, hands, x, y, seconds):
-    hands.hands = [Hand(x, y + 80, False, point=True, tip_x=x, tip_y=y)]
-    for _ in range(max(1, round(seconds * 60))):
-        game.fall_timer = -99
-        game.update(1 / 60)
-
-
-def open_hand(game, hands, seconds):
-    hands.hands = [Hand(900, 500, False)]
-    for _ in range(max(1, round(seconds * 60))):
-        game.fall_timer = -99
-        game.update(1 / 60)
-
-
-FLAT = [(0, 0), (1, 0), (2, 0), (3, 0)]
-UPRIGHT = [(0, 0), (0, 1), (0, 2), (0, 3)]
-
-
-def test_pointing_at_the_well_turns_once_per_press(game, hands):
-    point(game, hands, 960, 500, 0.5)
-    assert game.piece.cells == UPRIGHT  # turned once ...
-    point(game, hands, 960, 500, 0.5)
-    assert game.piece.cells == UPRIGHT  # ... and not again while still pointing
-    open_hand(game, hands, 0.3)
-    point(game, hands, 960, 500, 0.2)
-    assert game.piece.cells == FLAT  # second press
-
-
-def test_pointing_flicker_is_ignored(game, hands):
-    point(game, hands, 960, 500, 2 / 60)
-    open_hand(game, hands, 0.2)
-    assert game.piece.cells == FLAT
-
-
-def test_pointing_outside_the_well_does_nothing(game, hands):
-    point(game, hands, 1700, 200, 0.3)
-    assert game.piece.cells == FLAT and game.held is None
-
-
-def test_pointing_at_hold_puts_the_piece_aside(game, hands):
-    first = game.piece
-    x, y = game.hold_button.rect.center
-    point(game, hands, x, y, 0.3)
-    assert game.held is first
-
-
+# ---------------------------------------------------------------- gesture maths
 def test_is_pointing_on_synthetic_landmarks():
     from camcraze.engine.hands import is_pointing
 
