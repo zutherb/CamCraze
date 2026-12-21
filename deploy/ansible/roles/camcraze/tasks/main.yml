@@ -71,6 +71,22 @@
     mode: "0644"
     force: false
 
+- name: Read the config
+  ansible.builtin.slurp:
+    src: "{{ camcraze_home }}/config.json"
+  register: camcraze_current_config
+  when: camcraze_config | length > 0 and not ansible_check_mode
+
+- name: Settings from the inventory (camcraze_config)
+  ansible.builtin.copy:
+    content: "{{ (camcraze_current_config.content | b64decode | from_json)
+                 | combine(camcraze_config, recursive=true) | to_nice_json(indent=2) }}\n"
+    dest: "{{ camcraze_home }}/config.json"
+    owner: "{{ camcraze_user }}"
+    group: "{{ camcraze_user }}"
+    mode: "0644"
+  when: camcraze_config | length > 0 and not ansible_check_mode
+
 - name: Assets in the game's home
   ansible.builtin.file:
     src: "{{ camcraze_prefix }}/app/assets"

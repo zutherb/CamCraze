@@ -5,6 +5,9 @@ all:
       ansible_host: picrawler.local
       ansible_user: pi                     # an admin account with sudo
       # ansible_ssh_private_key_file: ~/.ssh/id_rsa
-      # services holding the Pi camera; paused while CamCraze runs without a USB webcam
+      # paused while CamCraze runs (they hold the Pi camera or watch the player)
       camcraze_pause_services:
         - picrawler-vision.service
+      # set in the Pi's config.json on every run (the rest of the file is kept)
+      camcraze_config:
+        camera: {width: 1280, height: 720}

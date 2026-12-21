@@ -26,8 +26,8 @@ dance beat are synthesised with numpy. **No asset files are required.**
 
 ## Features
 
-* **1920x1080 @ 60 FPS**, fullscreen. The camera is captured at low resolution
-  (default 640x360 MJPEG), uploaded as an SDL2 streaming texture and **scaled by the
+* **1920x1080 @ 60 FPS**, fullscreen. The camera is captured at 1280x720 MJPEG
+  (detection works on scaled-down copies), uploaded as an SDL2 streaming texture and **scaled by the
   GPU**; game graphics are blended on top as a second texture
   (`camcraze/engine/display.py`). A software renderer is available as fallback.
 * **Decoupled vision pipeline** (`engine/camera.py`, `engine/motion.py`): a background
@@ -160,7 +160,7 @@ uses SDL's dummy video/audio drivers, so it runs on CI and headless machines.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `camera.index` / `camera.device` | `0` / `/dev/video0` | Webcam (on Linux the device path wins if it exists) |
-| `camera.width`, `height`, `fps`, `fourcc` | `640`, `360`, `30`, `MJPG` | Capture format – keep it small, the GPU upscales |
+| `camera.width`, `height`, `fps`, `fourcc` | `1280`, `720`, `30`, `MJPG` | Capture format – the picture on screen; detection scales it down itself (640x360 saves CPU on slow machines) |
 | `camera.mirror` | `true` | Mirror horizontally (natural "mirror" feeling) |
 | `camera.fallback_to_dummy` | `true` | Use mouse simulation when no webcam is found |
 | `motion.threshold` | `25` | Pixel difference (0–255) that counts as motion. Raise it for noisy cameras/dim rooms |
@@ -279,9 +279,10 @@ The playbook in `deploy/ansible/` installs it next to whatever else runs on the 
 * system user `camcraze` (groups video, render, input, audio; no login)
 * program and Python environment in `/opt/camcraze` (root-owned)
 * `config.json`, highscores and log in `/var/lib/camcraze` (config kept on updates)
-* `camcraze.service` – not started at boot by default; without a USB webcam the
-  services in `camcraze_pause_services` (they hold the Pi camera) are stopped
-  while it runs and started again when it ends – with a webcam they keep running
+* `camcraze.service` – not started at boot by default; the services in
+  `camcraze_pause_services` (e.g. the robot's camera/vision service) are stopped
+  while it runs and started again when it ends
+* `camcraze_config` sets single values in the Pi's `config.json` (the rest is kept)
 
 ```bash
 cd deploy/ansible

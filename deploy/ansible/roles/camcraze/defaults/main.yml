@@ -11,8 +11,11 @@ camcraze_mediapipe_deps:
   - absl-py~=2.3
   - flatbuffers~=25.9
   - certifi
-# systemd units that hold the Pi camera; stopped while CamCraze runs, but only when no
-# USB webcam is plugged in (a webcam is used first), started again afterwards
+# systemd units stopped while CamCraze runs (they hold the Pi camera or watch the
+# player), started again afterwards
 camcraze_pause_services: []
+# values set in the Pi's config.json on every run, e.g. {camera: {width: 1280}};
+# everything else in that file is kept
+camcraze_config: {}
 camcraze_sdl_videodriver: kmsdrm        # console without desktop; use x11/wayland on a desktop
 camcraze_enable_at_boot: false

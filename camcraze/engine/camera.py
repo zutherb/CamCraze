@@ -275,7 +275,7 @@ class Camera:
         self.tracker = tracker
         self.aspect = aspect
         self.force_dummy = force_dummy
-        self._dummy = DummySource(cfg.width, cfg.height, cfg.fps)
+        self._dummy = DummySource(640, 360, cfg.fps)  # synthetic picture: small is enough
         self._source: FrameSource = self._dummy
         self._thread: threading.Thread | None = None
         self._running = threading.Event()

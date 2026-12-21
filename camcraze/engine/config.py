@@ -18,8 +18,8 @@ class CameraConfig:
     source: str = "auto"  # auto (USB webcam if plugged in, else Raspberry Pi camera), picamera2, uvc
     index: int = 0
     device: str = "/dev/video0"
-    width: int = 640
-    height: int = 360
+    width: int = 1280  # sharp background on a 1080p screen; detection works on scaled-down copies
+    height: int = 720
     fps: int = 30
     fourcc: str = "MJPG"
     mirror: bool = True

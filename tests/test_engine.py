@@ -24,7 +24,7 @@ def test_config_defaults_and_merge(tmp_path):
                              "debug": True, "bogus": 1}))
     cfg = load_config(p)
     assert cfg.camera.index == 2 and cfg.camera.mirror is False
-    assert cfg.camera.width == 640  # default kept
+    assert cfg.camera.width == 1280  # default kept
     assert cfg.motion.blur_kernel == 5  # forced odd
     assert cfg.debug is True
     assert cfg.root == tmp_path
