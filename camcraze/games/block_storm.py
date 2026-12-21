@@ -1,4 +1,12 @@
-"""Block Storm: a falling-block puzzle played with your hands on the piece.
+"""Block Storm: a falling-block puzzle played with your hands.
+
+With hand tracking (MediaPipe, or the mouse without camera):
+
+* grab (pinch or fist) and move      → the piece follows your hand, pulling down drops it
+* grab twice quickly ("double click") → it turns
+* grab inside the HOLD box           → the piece is put aside (or swapped back)
+
+Without hand tracking, plain motion control:
 
 * wave on the falling piece          → it turns
 * hand left or right of the piece    → the piece walks to the hand
@@ -34,6 +42,11 @@ SOFT_DROP_STEP = 0.06
 MOVE_DELAY = 0.12  # a hand beside the piece must stay this long before it walks
 DROP_DELAY = 0.3  # ... below the piece before it drops (the body is usually below the piece)
 HOLD_DWELL = 0.6
+# grab control (hand tracking)
+DRAG_GAIN = 1.3  # piece columns per cell of hand movement
+CLICK_MAX = 0.4  # a grab shorter than this without moving the piece is a click
+DOUBLE_CLICK = 0.55  # the second grab must start this soon after the first click
+LOST_GRACE = 0.25  # tracking may lose the hand for a moment during a drag
 ROWS_PER_LEVEL = 8
 ROW_POINTS = {1: 100, 2: 250, 3: 450, 4: 700}
 
@@ -122,6 +135,12 @@ class BlockStorm(BaseGame):
         "HOLD pad: put a piece aside and swap it back later!",
     ]
     back_gesture_play_factor = 1.3
+    motion_instructions = instructions
+    grab_instructions = [
+        "Grab with a pinch or a fist and move – the piece follows!",
+        "Pull it down to drop it.  Grab twice quickly to turn it.",
+        "Grab inside HOLD to put a piece aside.",
+    ]
 
     def __init__(self, app):
         super().__init__(app)
@@ -132,7 +151,20 @@ class BlockStorm(BaseGame):
         self.hold_button = MotionButton((50, int(self.H * 0.36), side, int(self.H * 0.4)), "", gfx.CYAN,
                                         dwell=HOLD_DWELL, threshold=HAND_THRESHOLD)
         self.next_box = pygame.Rect(self.W - 50 - side, int(self.H * 0.36), side, int(self.H * 0.4))
+        self.hands = None
         self.reset()
+
+    def enter(self) -> None:
+        self.hands = self.app.hand_source()
+        if self.hands is not None:
+            self.hands.start()
+        self.instructions = self.grab_instructions if self.hands else self.motion_instructions
+        super().enter()
+
+    def exit(self) -> None:
+        if self.hands is not None:
+            self.hands.stop()
+        super().exit()
 
     def reset(self) -> None:
         self.grid: list[list] = [[None] * COLS for _ in range(ROWS)]
@@ -147,6 +179,16 @@ class BlockStorm(BaseGame):
         self.hand: tuple[int, int] | None = None
         self.intent: str | None = None
         self.intent_time = 0.0
+        self.cursors: list = []
+        self._last_hand = (0.0, 0.0)
+        self.grabbing = False
+        self.grab_spent = False  # the dragged piece landed – wait for the hand to open
+        self.grab_from = (0.0, 0.0, 0, 0)  # hand x, y and piece x, y when the grab started
+        self.grab_time = 0.0
+        self.dragged = False
+        self.last_click = -9.0
+        self.lost = 0.0
+        self.clock = 0.0
         self.held: Piece | None = None
         self.can_hold = True
         self.hold_button.reset()
@@ -280,6 +322,77 @@ class BlockStorm(BaseGame):
                     best, best_v = (c, r), row[c]
         return best
 
+    # ------------------------------------------------------- grab control
+    def _pick_hand(self, hands):
+        if not hands:
+            return None
+        if self.grabbing:  # keep following the hand that holds the piece
+            ox, oy = self._last_hand
+            return min(hands, key=lambda h: (h.x - ox) ** 2 + (h.y - oy) ** 2)
+        grabbing = [h for h in hands if h.grab]
+        pool = grabbing or hands
+        cx, cy = self.board.center
+        return min(pool, key=lambda h: (h.x - cx) ** 2 + (h.y - cy) ** 2)
+
+    def _grab_control(self, dt: float) -> None:
+        self.clock += dt
+        hands = self.hands.get_hands()
+        self.cursors = hands
+        hand = self._pick_hand(hands)
+        if hand is None and self.grabbing:
+            self.lost += dt
+            if self.lost < LOST_GRACE:
+                return
+        self.lost = 0.0
+        closed = hand is not None and hand.grab
+        if closed and not self.grabbing:
+            self._grab_start(hand)
+        elif closed and self.grabbing:
+            self._drag(hand)
+        elif not closed and self.grabbing:
+            self._grab_end()
+        if hand is not None:
+            self._last_hand = (hand.x, hand.y)
+
+    def _grab_start(self, hand) -> None:
+        self.grabbing, self._last_hand = True, (hand.x, hand.y)
+        self.grab_time, self.dragged = self.clock, False
+        if self.hold_button.rect.collidepoint(hand.x, hand.y):
+            self.grab_spent = True
+            self.hold()
+            return
+        self.grab_spent = self.piece is None
+        if self.piece is None:
+            return
+        if self.clock - self.last_click <= DOUBLE_CLICK:
+            self.rotate()
+            self.last_click = -9.0
+        self.grab_from = (hand.x, hand.y, self.piece.x, self.piece.y)
+
+    def _drag(self, hand) -> None:
+        if self.grab_spent or self.piece is None:
+            return
+        hx, hy, px, py = self.grab_from
+        target_x = px + round((hand.x - hx) / CELL * DRAG_GAIN)
+        target_y = py + int((hand.y - hy) / CELL * DRAG_GAIN)
+        while self.piece and self.piece.x != target_x:
+            if not self.move(1 if target_x > self.piece.x else -1):
+                break
+            self.dragged = True
+        while self.piece and self.piece.y < target_y:
+            self.fall_timer = 0.0
+            self.dragged = True
+            if not self.step_down():
+                self.grab_spent = True  # landed – the next piece waits for a new grab
+                break
+            self.score += 1
+
+    def _grab_end(self) -> None:
+        was_click = not self.dragged and not self.grab_spent and self.clock - self.grab_time <= CLICK_MAX
+        self.last_click = self.clock if was_click else -9.0
+        self.grabbing = False
+        self.grab_spent = False
+
     def _hands(self, dt: float) -> None:
         if self.hold_button.update(self.app.tracker, dt) and self.hold():
             return
@@ -324,7 +437,10 @@ class BlockStorm(BaseGame):
             return
         if self.piece is None:
             return
-        self._hands(dt)
+        if self.hands is not None:
+            self._grab_control(dt)
+        else:
+            self._hands(dt)
         if self.piece is None or self.state != "play":
             return
         self.fall_timer += dt
@@ -380,10 +496,29 @@ class BlockStorm(BaseGame):
             for x, y in cells:
                 if y >= 0:
                     self.draw_cell(surface, b.left + x * CELL, b.top + y * CELL, CELL, self.piece.color)
-            self._draw_hand(surface, cells)
+            if self.hands is None:
+                self._draw_hand(surface, cells)
+            elif self.grabbing and not self.grab_spent:
+                xs = [x for x, _ in cells]
+                ys = [max(0, y) for _, y in cells]
+                box = pygame.Rect(b.left + min(xs) * CELL - 6, b.top + min(ys) * CELL - 6,
+                                  (max(xs) - min(xs) + 1) * CELL + 12, (max(ys) - min(ys) + 1) * CELL + 12)
+                pygame.draw.rect(surface, gfx.YELLOW, box, 5, border_radius=12)
+        if self.hands is not None:
+            self._draw_cursors(surface)
         self._draw_side_box(surface, self.hold_button.rect, "HOLD", self.held,
                             gfx.CYAN if self.can_hold else (110, 110, 120), self.hold_button.progress)
         self._draw_side_box(surface, self.next_box, "NEXT", self.next, (200, 200, 210), 0.0)
+
+    def _draw_cursors(self, surface: pygame.Surface) -> None:
+        for hand in self.cursors:
+            pos = (int(hand.x), int(hand.y))
+            if hand.grab:
+                pygame.draw.circle(surface, gfx.YELLOW, pos, 30)
+                pygame.draw.circle(surface, gfx.DARK, pos, 30, 4)
+            else:
+                pygame.draw.circle(surface, gfx.WHITE, pos, 38, 6)
+                pygame.draw.circle(surface, gfx.WHITE, pos, 6)
 
     def _draw_hand(self, surface: pygame.Surface, cells) -> None:
         """Shows where the game sees the hand and what it will do."""
@@ -429,7 +564,8 @@ class BlockStorm(BaseGame):
             for cx, cy in piece.cells:
                 self.draw_cell(surface, x0 + cx * size, y0 + cy * size, size, piece.color)
         elif label == "HOLD":
-            gfx.draw_text(surface, "wave here to", 34, (rect.centerx, rect.centery + 10), (200, 200, 210))
+            gfx.draw_text(surface, "grab here to" if self.hands else "wave here to", 34,
+                          (rect.centerx, rect.centery + 10), (200, 200, 210))
             gfx.draw_text(surface, "put a piece aside", 34, (rect.centerx, rect.centery + 52), (200, 200, 210))
         if progress > 0:
             gfx.progress_ring(surface, (rect.centerx, rect.centery + 30), min(rect.w, rect.h) // 2 - 30,

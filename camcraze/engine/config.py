@@ -63,6 +63,13 @@ class GestureConfig:
 
 
 @dataclass
+class HandsConfig:
+    enabled: bool = True  # hand tracking for games that use it (Block Storm); needs mediapipe
+    model: str = "assets/models/hand_landmarker.task"
+    max_hands: int = 2
+
+
+@dataclass
 class RobotConfig:
     """Optional robot mascot reached through its MCP server (see camcraze/integrations/robot.py)."""
 
@@ -88,6 +95,7 @@ class Config:
     audio: AudioConfig = field(default_factory=AudioConfig)
     gestures: GestureConfig = field(default_factory=GestureConfig)
     robot: RobotConfig = field(default_factory=RobotConfig)
+    hands: HandsConfig = field(default_factory=HandsConfig)
     menu_motion_select: bool = True
     debug: bool = False
     highscores_file: str = "highscores.json"

@@ -17,7 +17,7 @@ regular entry under *Ports*.
 | **Star Catcher** | Grab the falling stars before they hit the ground, stay away from the thunderclouds. Faster and faster, 3 lives. |
 | **Turbo Runner** | Run on the spot – your motion is the runner's speed. Throw your arms up to jump the hurdles. How far in 60 s? |
 | **Wall Rush** | A wall with a gap rushes towards you. When it arrives, move only inside the glowing gap and keep the rest still. 3 lives. |
-| **Block Storm** | Falling-block puzzle with the seven four-cell pieces. Wave on the falling piece to turn it (a ring fills), hold your hand beside it and it walks over, below it and it drops faster; a marker shows where the game sees your hand. Ghost piece and guide lines show the landing place; wave over HOLD to put a piece aside. Gamepad: D-pad, A = turn, up = hold. |
+| **Block Storm** | Falling-block puzzle with the seven four-cell pieces. **Grab** the piece with a pinch or a fist and move your hand – it follows; pull down to drop it, grab twice quickly to turn it, grab inside HOLD to put it aside. Needs hand tracking (MediaPipe); without it the piece is moved by waving (on it = turn, beside it = follow, below = drop). No camera: the mouse is the hand, the button grabs. Gamepad: D-pad, A = turn, up = hold. |
 
 Everything is generated in code – graphics are vector drawings, sound effects and the
 dance beat are synthesised with numpy. **No asset files are required.**
@@ -124,6 +124,10 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 
+# optional: hand tracking for Block Storm (grab, drag, double grab).
+# --no-deps: mediapipe's extras would pull a second OpenCV and matplotlib
+pip install --no-deps mediapipe==1.5.0 && pip install "absl-py~=2.3" "flatbuffers~=25.9" certifi
+
 # with webcam, windowed, debug overlay on
 python -m camcraze --windowed --debug
 
@@ -167,6 +171,7 @@ uses SDL's dummy video/audio drivers, so it runs on CI and headless machines.
 | `display.renderer` | `gpu` | `gpu` or `software` |
 | `display.fullscreen`, `fps`, `vsync` | `true`, `60`, `true` | |
 | `display.monitor` | `1` | monitor for the game (1 = primary, 2 = second …); falls back to 1 if it is unplugged |
+| `hands.enabled`, `model`, `max_hands` | `true`, `assets/models/hand_landmarker.task`, `2` | hand tracking for Block Storm; off automatically if mediapipe or the model is missing |
 | `audio.enabled`, `volume`, `music_dir` | `true`, `0.8`, `assets/music` | |
 | `gestures.back_enabled` | `true` | Two-hand wave above the head = back |
 | `gestures.dwell`, `dwell_in_game` | `1.2`, `2.0` | Hold time in menus / while playing (seconds) |

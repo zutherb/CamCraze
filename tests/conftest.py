@@ -70,6 +70,7 @@ def app(tmp_path, fake_tracker):
     cfg.display.vsync = False
     cfg.audio.enabled = False
     cfg.menu_motion_select = False
+    cfg.hands.enabled = False  # games use motion control; hand tests inject their own source
     application = App(cfg, force_dummy=True, tracker=fake_tracker)
     yield application
     application.camera.stop()

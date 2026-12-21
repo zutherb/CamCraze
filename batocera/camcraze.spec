@@ -3,13 +3,21 @@
 # Build via batocera/build_bundle.sh – do not run on the Pi's Batocera itself.
 import os
 
+from PyInstaller.utils.hooks import collect_all
+
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
+
+# Hand tracking (optional): MediaPipe ships native libraries and data files.
+try:
+    mp_datas, mp_binaries, mp_hidden = collect_all("mediapipe")
+except Exception:
+    mp_datas, mp_binaries, mp_hidden = [], [], []
 
 a = Analysis(
     [os.path.join(ROOT, "run_camcraze.py")],
     pathex=[ROOT],
-    binaries=[],
-    datas=[],
+    binaries=mp_binaries,
+    datas=mp_datas,
     hiddenimports=[
         "pygame._sdl2",
         "pygame._sdl2.video",
@@ -18,6 +26,8 @@ a = Analysis(
         "numpy",
         "cv2",
         "camcraze.integrations.robot",  # loaded only when robot.enabled is set
+        "camcraze.engine.hands",
+        *mp_hidden,
     ],
     hookspath=[],
     runtime_hooks=[],

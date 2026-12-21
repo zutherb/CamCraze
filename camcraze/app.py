@@ -49,6 +49,8 @@ class App:
         self.camera = Camera(config.camera, self.tracker, force_dummy=force_dummy,
                              aspect=self.size[0] / self.size[1])
         self.camera.start()
+        self._hands = None
+        self._hands_checked = False
         self.events = EventBus()
         self.integrations = load_integrations(self)
         self.events.emit("app_start")
@@ -97,6 +99,16 @@ class App:
                 self.go_to_menu()
         else:
             self.scene.handle_action(action)
+
+    def hand_source(self):
+        """Hand tracking (MediaPipe, or the mouse in dummy mode); None if not available.
+        Created on first use, so the model is only loaded when a game needs it."""
+        if not self._hands_checked:
+            self._hands_checked = True
+            from .engine.hands import create_hand_source
+
+            self._hands = create_hand_source(self, self.config.hands)
+        return self._hands
 
     def _pointer(self, event: pygame.event.Event) -> None:
         """Mouse drives the simulated hand in dummy-camera mode."""
@@ -185,6 +197,8 @@ class App:
             self.scene.exit()
         except Exception:  # pragma: no cover
             log.exception("Error while leaving scene")
+        if self._hands is not None:
+            getattr(self._hands, "close", self._hands.stop)()
         self.camera.stop()
         self.display.close()  # screen goes back to the launcher at once ...
         for integration in self.integrations:  # ... while the robot still says goodbye

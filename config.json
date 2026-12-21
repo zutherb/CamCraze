@@ -59,5 +59,10 @@
       "look left",
       "look right"
     ]
+  },
+  "hands": {
+    "enabled": true,
+    "model": "assets/models/hand_landmarker.task",
+    "max_hands": 2
   }
 }

@@ -92,6 +92,10 @@ mkdir -p "$BUILD_DIR" "$DIST_DIR"
 VPY="$BUILD_DIR/venv/bin/python"
 "$VPY" -m pip install --quiet --upgrade pip wheel
 "$VPY" -m pip install --quiet "$ROOT[build,dev]"
+# hand tracking: mediapipe without its extras (they would pull a second OpenCV and matplotlib)
+"$VPY" -m pip install --quiet --no-deps "mediapipe==1.5.0" && \
+  "$VPY" -m pip install --quiet "absl-py~=2.3" "flatbuffers~=25.9" certifi || \
+  log "mediapipe not available for this platform – Block Storm uses motion control"
 
 log "Running tests"
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$VPY" -m pytest -q -p no:cacheprovider "$ROOT/tests"

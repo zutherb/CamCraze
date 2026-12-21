@@ -36,6 +36,7 @@ def game(tmp_path):
     cfg = Config()
     cfg.root = tmp_path
     cfg.display.fullscreen, cfg.display.renderer, cfg.audio.enabled = False, "software", False
+    cfg.hands.enabled = False  # this file tests the motion fallback
     detector = MotionDetector(MotionConfig(), (cfg.display.width, cfg.display.height))
     app = App(cfg, force_dummy=True, tracker=detector)
     app.start_game(BlockStorm)
