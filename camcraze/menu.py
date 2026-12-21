@@ -24,8 +24,6 @@ PER_ROW = 5
 TOP = 278
 ICON = 150
 MENU_DWELL = 1.6
-HAND_AIM = 0.4  # open hand resting on a tile this long arms it ...
-HAND_PINCH = 0.25  # ... then a pinch held this long starts the game
 
 log = logging.getLogger(__name__)
 
@@ -54,24 +52,13 @@ class MenuScene(Scene):
         self._icons: dict[int, pygame.Surface] = {}
         self._btn_no, self._btn_yes = side_buttons(self.W, self.H, ("NO", gfx.GREEN), ("QUIT", gfx.RED))
         self._confirm_t = 0.0
-        self.hands = None
-        self.cursors: list = []
-        self._reset_hand()
 
     def enter(self) -> None:
         self.confirm_quit = False
         self.t = 0.0
         for b in self.buttons:
             b.reset()
-        self.hands = self.app.hand_source()
-        if self.hands is not None:
-            self.hands.start()
-        self.cursors = []
-        self._reset_hand()
 
-    def exit(self) -> None:
-        if self.hands is not None:
-            self.hands.stop()
 
     def icon(self, i: int) -> pygame.Surface:
         surf = self._icons.get(i)
@@ -140,10 +127,17 @@ class MenuScene(Scene):
         # short grace period so leftover motion from a game does not start the next one
         if self.t < 1.0:
             return
-        if self.hands is not None:
-            # with hand tracking only a pinch starts a game – waving is too easily
-            # triggered by ordinary body movement
-            self._hand_select(dt)
+        pointer = self.app.pointer
+        if pointer.active:
+            # with hand tracking the tiles are clicked by hand (hold still, pinch); waving
+            # is too easily triggered by ordinary body movement
+            for i, btn in enumerate(self.buttons):
+                if pointer.over(btn.rect) and i != self.selected:
+                    self.selected = i
+                    self.app.sound.play("click")
+                if btn.update(self.app.tracker, dt):
+                    self.start(i, "air click")
+                    return
             return
         if not self.app.config.menu_motion_select:
             return
@@ -156,64 +150,6 @@ class MenuScene(Scene):
                 return
             if btn.progress > 0.25:
                 self.selected = i
-
-    def _reset_hand(self) -> None:
-        self.aim_tile: int | None = None
-        self.aim_time = 0.0
-        self.pinch_time = 0.0
-        self.hand_pos: tuple[float, float] | None = None
-
-    @property
-    def hand_progress(self) -> float:
-        """0..1 for the ring on the aimed tile: first half aiming, second half pinching."""
-        if self.aim_tile is None:
-            return 0.0
-        return 0.5 * min(1.0, self.aim_time / HAND_AIM) + 0.5 * min(1.0, self.pinch_time / HAND_PINCH)
-
-    def _pick_hand(self, hands):
-        if self.hand_pos is not None:  # keep following the same hand
-            px, py = self.hand_pos
-            return min(hands, key=lambda h: (h.x - px) ** 2 + (h.y - py) ** 2)
-        return min(hands, key=lambda h: h.y)  # the raised hand, not one hanging at the side
-
-    def _hand_select(self, dt: float) -> bool:
-        """Open hand resting on a tile arms it, then a held pinch starts it.
-
-        Fists do not count (relaxed hands at the side look like fists), and every
-        step needs the hand on the same tile – stray detections start nothing."""
-        hands = self.hands.get_hands()
-        self.cursors = hands
-        if not hands:
-            self._reset_hand()
-            return False
-        hand = self._pick_hand(hands)
-        self.hand_pos = (hand.x, hand.y)
-        tile = next((i for i, r in enumerate(self.tiles) if r.collidepoint(hand.x, hand.y)), None)
-        if tile is None or (tile != self.aim_tile and self.aim_tile is not None):
-            self._reset_hand()
-            self.hand_pos = (hand.x, hand.y)
-            if tile is None:
-                return False
-        if tile != self.selected:
-            self.selected = tile
-            self.app.sound.play("click")
-        self.aim_tile = tile
-        pinch = hand.grab and not hand.fist
-        if not hand.grab:
-            self.aim_time += dt
-            self.pinch_time = 0.0
-            return False
-        if not pinch or self.aim_time < HAND_AIM:  # fist, or closed before aiming: start over
-            self.aim_time = self.pinch_time = 0.0
-            return False
-        self.pinch_time += dt
-        if self.pinch_time < HAND_PINCH:
-            return False
-        log.info("Menu: pinch (ratio %.2f) on tile %d at (%d, %d), %d hand(s) seen",
-                 hand.pinch, tile, hand.x, hand.y, len(hands))
-        self._reset_hand()
-        self.start(tile, "pinch")
-        return True
 
     # -------------------------------------------------------------- draw
     def draw(self, surface: pygame.Surface) -> None:
@@ -239,11 +175,10 @@ class MenuScene(Scene):
             else:
                 gfx.draw_text(surface, "FREE PLAY", 34, (r.centerx, r.bottom - 30), gfx.CYAN)
             btn = self.buttons[i]
-            progress = self.hand_progress if i == self.aim_tile else btn.progress
-            if progress > 0:
-                gfx.progress_ring(surface, (r.centerx, r.top + 95), 82, progress, gfx.YELLOW, 12)
+            if btn.progress > 0:
+                gfx.progress_ring(surface, (r.centerx, r.top + 95), 82, btn.progress, gfx.YELLOW, 12)
         hint = "D-pad/arrows: choose   A/Enter: play   Start+Select: quit"
-        if self.hands is not None:
+        if self.app.pointer.active:
             hint = "Hold your open hand on a game, then pinch to start   ·   " + hint
         elif self.app.config.menu_motion_select:
             hint = "Wave over a game to start it   ·   " + hint
@@ -251,14 +186,6 @@ class MenuScene(Scene):
         if self.app.camera.is_dummy:
             gfx.draw_text(surface, "No webcam found – mouse simulation mode (move the mouse = move your hand)",
                           32, (cx, self.H - 36), gfx.ORANGE)
-        for hand in self.cursors:
-            pos = (int(hand.x), int(hand.y))
-            if hand.grab:
-                pygame.draw.circle(surface, gfx.YELLOW, pos, 30)
-                pygame.draw.circle(surface, gfx.DARK, pos, 30, 4)
-            else:
-                pygame.draw.circle(surface, gfx.WHITE, pos, 38, 6)
-                pygame.draw.circle(surface, gfx.WHITE, pos, 6)
         if self.confirm_quit:
             gfx.panel(surface, (cx - 520, 380, 1040, 320), (0, 0, 0, 220), 36, 6, gfx.RED)
             gfx.draw_text(surface, "Quit CamCraze?", 100, (cx, 490), gfx.WHITE)

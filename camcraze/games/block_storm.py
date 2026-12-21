@@ -162,10 +162,8 @@ class BlockStorm(BaseGame):
         self.instructions = self.grab_instructions if self.hands else self.motion_instructions
         super().enter()
 
-    def exit(self) -> None:
-        if self.hands is not None:
-            self.hands.stop()
-        super().exit()
+    def shows_pointer(self) -> bool:
+        return not (self.hands is not None and self.state == "play")  # it draws its own hands
 
     def reset(self) -> None:
         self.grid: list[list] = [[None] * COLS for _ in range(ROWS)]

@@ -47,10 +47,13 @@ class TwoHandWave:
 
     def update(self, tracker: TrackerBackend, dt: float, dwell: float | None = None) -> bool:
         """Returns True once when the gesture is completed. ``dwell`` overrides the hold time."""
-        dwell = dwell or self.dwell
-        self.flash = max(0.0, self.flash - dt)
         self.left_value = tracker.get_zone_motion(self.left)
         self.right_value = tracker.get_zone_motion(self.right)
+        return self._advance(dt, dwell)
+
+    def _advance(self, dt: float, dwell: float | None) -> bool:
+        dwell = dwell or self.dwell
+        self.flash = max(0.0, self.flash - dt)
         both = self.left_value >= self.threshold and self.right_value >= self.threshold
         if not self.armed:
             any_active = self.left_value >= self.threshold or self.right_value >= self.threshold
@@ -68,6 +71,14 @@ class TwoHandWave:
             self.flash = 0.4
             return True
         return False
+
+    def update_hands(self, hands, dt: float, dwell: float | None = None) -> bool:
+        """Hand-tracking variant: both hands raised high (left and right), open – no waving."""
+        w = self.center[0] * 2
+        top = self.left.bottom * 1.35
+        self.left_value = 1.0 if any(h.y < top and h.x < w / 2 and not h.grab for h in hands) else 0.0
+        self.right_value = 1.0 if any(h.y < top and h.x >= w / 2 and not h.grab for h in hands) else 0.0
+        return self._advance(dt, dwell)
 
     def draw(self, surface: pygame.Surface, label: str = "BACK") -> None:
         """Feedback while the gesture is being performed."""

@@ -196,7 +196,8 @@ def test_pinch_over_hold_puts_the_piece_aside(game, hands):
 
 def test_hand_tracking_keeps_running_for_the_menu(app, game, hands):
     app.go_to_menu()
-    assert hands.started and app.scene.hands is hands
+    app.step(1 / 60)
+    assert hands.started and app.pointer.source is hands
 
 
 # ---------------------------------------------------------------- real MediaPipe
@@ -295,71 +296,106 @@ def test_aspect_ratio_is_respected():
     assert pinch_ratio(lms, 16 / 9) == pytest.approx(0.1 * 16 / 9 / 0.2)
 
 
-# ---------------------------------------------------------------- menu
+# ---------------------------------------------------------------- air click / menu
+from camcraze.engine.pointer import AIM_TIME, PINCH_TIME, STILL_PX, HandPointer  # noqa: E402
+
+
+def _run(app, hands, hand_list, seconds):
+    hands.hands = hand_list
+    for _ in range(max(1, round(seconds * 60))):
+        app.step(1 / 60)
+
+
 def _menu(app, hands):
     menu = app.scene
-    menu.enter()  # the app opened the menu before the test installed its hand source
-    for _ in range(70):  # grace period
-        menu.update(1 / 60)
+    _run(app, hands, [], 1.1)  # grace period
     return menu
 
 
-def _hold(menu, hands, hand_list, seconds):
-    hands.hands = hand_list
-    for _ in range(max(1, round(seconds * 60))):
-        menu.update(1 / 60)
+def test_pointer_click_needs_aim_then_pinch(hands):
+    p = HandPointer(hands)
+    hands.hands = [Hand(500, 400, False)]
+    for _ in range(int(AIM_TIME * 60) + 2):
+        p.update(1 / 60)
+    assert 0.45 <= p.progress <= 0.55 and p.click is None
+    hands.hands = [Hand(505, 404, True)]
+    clicks = []
+    for _ in range(int(PINCH_TIME * 60) + 2):
+        p.update(1 / 60)
+        clicks.append(p.click)
+    assert [c for c in clicks if c] == [(500, 400)]  # exactly one click, where the hand aimed
+    for _ in range(30):  # holding the pinch does not click again
+        p.update(1 / 60)
+        assert p.click is None
 
 
-def test_menu_aim_then_pinch_starts(app, hands):
+def test_pointer_ignores_fists_quick_pinches_and_moving_hands(hands):
+    p = HandPointer(hands)
+
+    def run(hand, frames):
+        out = []
+        hands.hands = [hand]
+        for _ in range(frames):
+            p.update(1 / 60)
+            out.append(p.click)
+        return [c for c in out if c]
+
+    assert not run(Hand(500, 400, True), 60)  # pinch without aiming
+    assert not run(Hand(500, 400, False), 30) and not run(Hand(500, 400, True, fist=True), 60)  # fist
+    for k in range(40):  # moving hand never arms
+        assert not run(Hand(500 + k * STILL_PX / 4, 400, False), 1)
+    assert not run(Hand(1000, 400, True), 60)
+
+
+def test_pointer_follows_the_raised_hand(hands):
+    p = HandPointer(hands)
+    hands.hands = [Hand(300, 900, False), Hand(800, 300, False)]
+    p.update(1 / 60)
+    assert p.pos == (800, 300)
+
+
+def test_menu_air_click_starts_a_game(app, hands):
     from camcraze.games import GAMES
-    from camcraze.menu import HAND_AIM, HAND_PINCH, MenuScene
 
     menu = _menu(app, hands)
-    assert isinstance(menu, MenuScene) and hands.started
     x, y = menu.tiles[3].center
-    _hold(menu, hands, [Hand(x, y, False)], HAND_AIM + 0.05)
+    _run(app, hands, [Hand(x, y, False)], AIM_TIME + 0.05)
     assert menu.selected == 3 and app.scene is menu
-    _hold(menu, hands, [Hand(x, y, True)], HAND_PINCH / 2)
-    assert app.scene is menu  # a short pinch is not enough
-    _hold(menu, hands, [Hand(x, y, True)], HAND_PINCH)
+    _run(app, hands, [Hand(x, y, True)], PINCH_TIME / 2)
+    assert app.scene is menu
+    _run(app, hands, [Hand(x, y, True)], PINCH_TIME)
     assert isinstance(app.scene, GAMES[3])
 
 
-def test_menu_pinch_without_aiming_does_nothing(app, hands):
+def test_menu_waving_does_nothing_with_hand_tracking(app, hands):
+    app.config.menu_motion_select = True
     menu = _menu(app, hands)
-    x, y = menu.tiles[2].center
-    _hold(menu, hands, [Hand(x, y, False)], 0.1)  # passes over the tile
-    _hold(menu, hands, [Hand(x, y, True)], 1.0)
+    app.tracker.hot = [tuple(menu.tiles[2])]
+    _run(app, hands, [], 4.0)
     assert app.scene is menu
 
 
-def test_menu_ignores_fists(app, hands):
-    """Relaxed hands hanging at the side look like fists to the tracker."""
-    from camcraze.menu import HAND_AIM
+def test_pause_buttons_are_clicked_by_hand(app, hands):
+    from camcraze.engine.input import Action
 
+    g = start(app, BlockStorm)
+    assert g.state == "play"
+    app.dispatch(Action.PAUSE)
+    assert g.state == "paused"
+    _run(app, hands, [], 1.0)  # input delay
+    x, y = g._btn_resume.rect.center
+    _run(app, hands, [Hand(x, y, False)], AIM_TIME + 0.05)
+    assert g.state == "paused"  # aiming alone does nothing
+    _run(app, hands, [Hand(x, y, True)], PINCH_TIME + 0.05)
+    assert g.state == "play"
+
+
+def test_two_raised_open_hands_go_back(app, hands):
     menu = _menu(app, hands)
-    x, y = menu.tiles[6].center
-    _hold(menu, hands, [Hand(x, y, False)], HAND_AIM + 0.1)
-    _hold(menu, hands, [Hand(x, y, True, fist=True)], 1.0)
-    assert app.scene is menu
+    w, h = app.size
+    _run(app, hands, [Hand(w * 0.3, h * 0.12, False), Hand(w * 0.7, h * 0.12, False)], 2.0)
+    assert menu.confirm_quit  # back in the menu = quit dialog
 
-
-def test_menu_follows_the_raised_hand(app, hands):
-    from camcraze.menu import HAND_AIM
-
-    menu = _menu(app, hands)
-    up, down = menu.tiles[1].center, menu.tiles[8].center
-    _hold(menu, hands, [Hand(*down, False), Hand(*up, False)], HAND_AIM)
-    assert menu.selected == 1
-
-
-def test_menu_moving_to_another_tile_restarts_aiming(app, hands):
-    from camcraze.menu import HAND_AIM
-
-    menu = _menu(app, hands)
-    _hold(menu, hands, [Hand(*menu.tiles[0].center, False)], HAND_AIM + 0.1)
-    _hold(menu, hands, [Hand(*menu.tiles[1].center, True)], 1.0)  # pinched while moving over
-    assert app.scene is menu
 
 
 def test_mediapipe_keeps_working_after_stop_and_start():

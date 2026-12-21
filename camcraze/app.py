@@ -53,6 +53,11 @@ class App:
         self._hands_checked = False
         self._body = None
         self._body_checked = False
+        from .engine.pointer import HandPointer
+        from .engine.widgets import MotionButton
+
+        self.pointer = HandPointer()
+        MotionButton.pointer = self.pointer
         self.events = EventBus()
         self.integrations = load_integrations(self)
         self.events.emit("app_start")
@@ -150,6 +155,7 @@ class App:
         if not self.running:
             return
 
+        self.update_pointer(dt)
         scene = self.scene
         scene.debug_zones.clear()
         scene.update(dt)
@@ -167,10 +173,22 @@ class App:
         scene.draw(surface)
         if gesture:
             self.gesture.draw(surface, gesture[0])
+        if self.pointer.active and scene.shows_pointer():
+            self.pointer.draw(surface)
         if self.debug:
             self.draw_debug(surface)
         self.display.present()
         self.frame_ms = (time.perf_counter() - t0) * 1000.0
+
+    def update_pointer(self, dt: float) -> None:
+        """Hand tracking runs for the whole session once available; it drives the air click."""
+        if self.pointer.source is None:
+            source = self.hand_source()
+            if source is None:
+                return
+            source.start()
+            self.pointer.source = source
+        self.pointer.update(dt)
 
     def update_gesture(self, dt: float) -> tuple[str, float] | None:
         """Two-hand wave above the head acts like Esc / B. Returns the active (label, factor)."""
@@ -183,7 +201,11 @@ class App:
         label, factor = info
         cfg = self.config.gestures
         dwell = (cfg.dwell_in_game if label == "PAUSE" else cfg.dwell) * factor
-        if self.gesture.update(self.tracker, dt, dwell):
+        if self.pointer.active:
+            fired = self.gesture.update_hands(self.pointer.hands, dt, dwell)
+        else:
+            fired = self.gesture.update(self.tracker, dt, dwell)
+        if fired:
             self.dispatch(Action.BACK)
         return info
 

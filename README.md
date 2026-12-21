@@ -64,11 +64,17 @@ dance beat are synthesised with numpy. **No asset files are required.**
 | Quit immediately | Hotkey + Start (Batocera) | Alt+F4 |
 | Debug overlay (FPS, vision latency, motion mask, hitboxes) | – | D / F12 |
 
-**Without a controller (motion only):**
+**Without a controller – with hand tracking (MediaPipe installed):** an *air click*
+replaces all waving: hold your **open hand still** on a tile or button (the ring fills
+halfway), then **pinch thumb and index finger** and hold briefly (the ring fills up).
+Fists do not count, the raised hand is followed. **Back / Esc:** raise **both open
+hands** high (left and right of your head) until the ring at the top is full.
+
+**Without a controller – motion only (no hand tracking):**
 
 | Action | Gesture |
 | --- | --- |
-| Start a game | Wave over its tile in the menu until the ring is full – or, with hand tracking, hold your open hand on it until the ring is half full, then pinch thumb and index finger briefly (fists do not count) |
+| Start a game | Wave over its tile in the menu until the ring is full |
 | Back / Esc | Wave **both hands above your head** (left and right of it) until the ring at the top is full – 1.2 s in menus, 2 s while playing (3 s in Freeze Dance) |
 | … while playing | pauses the game |
 | … while paused / on the game-over screen | back to the main menu |

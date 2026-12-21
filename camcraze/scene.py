@@ -40,6 +40,10 @@ class Scene:
     def draw(self, surface: pygame.Surface) -> None:
         pass
 
+    def shows_pointer(self) -> bool:
+        """Whether the app draws the hand cursor over this scene."""
+        return True
+
     def back_gesture(self) -> tuple[str, float] | None:
         """Label and hold-time factor for the two-hand "back" gesture (None = disabled)."""
         return "BACK", 1.0

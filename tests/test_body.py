@@ -212,8 +212,7 @@ def test_menu_with_hand_tracking_ignores_waving(app):
     app._hands, app._hands_checked = NoHands(), True
     app.config.menu_motion_select = True
     menu = app.scene
-    menu.enter()
     app.tracker.hot = [tuple(menu.tiles[2])]  # strong motion over a tile
     for _ in range(int(5 * 60)):
-        menu.update(1 / 60)
+        app.step(1 / 60)
     assert app.scene is menu

@@ -9,6 +9,10 @@ from .tracker import TrackerBackend
 
 
 class MotionButton:
+    # set by the app when hand tracking runs: then buttons are clicked by hand
+    # (hold still, pinch) and waving no longer presses them
+    pointer = None
+
     def __init__(self, rect, label: str = "", color=gfx.CYAN, dwell: float = 1.0,
                  threshold: float = 0.10, decay: float = 1.2, icon: str | None = None):
         self.rect = pygame.Rect(rect)
@@ -30,6 +34,14 @@ class MotionButton:
         self.flash = max(0.0, self.flash - dt)
         if not self.enabled:
             self.progress = 0.0
+            return False
+        pointer = MotionButton.pointer
+        if pointer is not None and pointer.active:
+            self.progress = pointer.progress_at(self.rect)
+            if pointer.clicked(self.rect):
+                self.progress = 0.0
+                self.flash = 0.35
+                return True
             return False
         motion = tracker.get_zone_motion(self.rect)
         if motion >= self.threshold:
