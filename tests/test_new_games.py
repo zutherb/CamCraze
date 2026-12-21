@@ -209,3 +209,76 @@ def test_new_games_report_results_to_integrations(app, cls):
     game = start(app, cls)
     game.end_round("TEST")
     assert [e.type for e in seen][-2:] == ["game_start", "game_over"]
+
+
+# ---------------------------------------------------------------- block storm
+from camcraze.games import BlockStorm, block_storm  # noqa: E402
+
+
+def test_turning_four_times_gives_the_same_piece():
+    for _, cells, _, _ in block_storm.PIECES:
+        c = block_storm.normalize(cells)
+        assert block_storm.turn(block_storm.turn(block_storm.turn(block_storm.turn(c)))) == c
+
+
+def test_own_piece_set_is_not_the_classic_four_cell_set():
+    sizes = sorted(len(cells) for _, cells, _, _ in block_storm.PIECES)
+    assert sizes.count(4) == 1 and min(sizes) == 2 and max(sizes) == 5
+
+
+def test_full_rows_are_cleared_and_scored():
+    grid = [[None] * block_storm.COLS for _ in range(block_storm.ROWS)]
+    grid[-1] = [(1, 1, 1)] * block_storm.COLS
+    grid[-2][0] = (2, 2, 2)
+    rows = block_storm.full_rows(grid)
+    assert rows == [block_storm.ROWS - 1]
+    new = block_storm.clear_rows(grid, rows)
+    assert len(new) == block_storm.ROWS and new[-1][0] == (2, 2, 2) and new[0] == [None] * block_storm.COLS
+    assert block_storm.row_points(2, 3) == 750
+    assert block_storm.fall_interval(1) > block_storm.fall_interval(10) >= 0.12
+
+
+def test_wave_pads_move_and_turn_the_piece(app, fake_tracker):
+    game = start(app, BlockStorm)
+    game.piece.cells, game.piece.x = block_storm.normalize([(0, 0), (1, 0), (2, 0)]), 5
+    fake_tracker.hot = [tuple(game.pads["left"])]
+    run(game, 0.5)
+    assert game.piece.x <= 3
+    fake_tracker.hot = [tuple(game.pads["turn"])]
+    game.update(1 / 60)
+    assert game.piece.cells == [(0, 0), (0, 1), (0, 2)]
+    fake_tracker.hot = []
+    while game.piece.x > 0:
+        assert game.move(-1)
+    assert not game.move(-1)  # wall
+
+
+def test_dropping_pieces_fills_and_clears_a_row(app):
+    game = start(app, BlockStorm)
+    for x in (0, 3, 6, 9):
+        game.piece = block_storm.Piece("BAR", [(0, 0), (1, 0), (2, 0)], (0, 200, 255), x, 0)
+        while game.step_down():
+            pass
+    assert game.clearing == [block_storm.ROWS - 1]
+    run(game, 0.5)
+    assert game.rows_cleared == 1 and game.score == 100 and game.piece is not None
+    assert all(c is None for c in game.grid[-1])
+
+
+def test_stack_reaching_the_top_ends_the_game(app):
+    game = start(app, BlockStorm)
+    for r in range(block_storm.ROWS):
+        game.grid[r] = [(9, 9, 9)] * (block_storm.COLS - 1) + [None]
+    game.piece = None
+    game.spawn()
+    assert game.state == "over" and game.end_reason == "STACK OVERFLOW"
+
+
+def test_gamepad_controls(app):
+    game = start(app, BlockStorm)
+    x = game.piece.x
+    game.handle_action(Action.RIGHT)
+    assert game.piece.x == x + 1
+    y = game.piece.y
+    game.handle_action(Action.DOWN)
+    assert game.piece.y == y + 1
