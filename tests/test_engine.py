@@ -249,17 +249,48 @@ def test_list_monitors(capsys):
     assert all(line.startswith("monitor ") for line in lines)
 
 
+def _fake_sysfs(tmp_path, devices):
+    """devices: name -> (driver, index)"""
+    root = tmp_path / "video4linux"
+    for name, (driver, index) in devices.items():
+        node = root / name
+        (node / "device").mkdir(parents=True)
+        drv = tmp_path / "drivers" / driver
+        drv.mkdir(parents=True, exist_ok=True)
+        (node / "device" / "driver").symlink_to(drv)
+        (node / "index").write_text(f"{index}\n")
+    return str(root)
+
+
+def test_usb_cameras_ignores_the_pi_camera_interface(tmp_path):
+    from camcraze.engine.camera import usb_cameras
+
+    pi = {"video0": ("rp1-cfe", 0), "video1": ("rp1-cfe", 1), "video19": ("rpi-hevc-dec", 0)}
+    assert usb_cameras(_fake_sysfs(tmp_path / "a", pi)) == []
+    pi.update({"video8": ("uvcvideo", 0), "video9": ("uvcvideo", 1)})
+    assert usb_cameras(_fake_sysfs(tmp_path / "b", pi)) == ["/dev/video8"]
+    assert usb_cameras(str(tmp_path / "missing")) == []
+
+
 def test_camera_source_choice(monkeypatch):
     from camcraze.engine import camera as cam_mod
     from camcraze.engine.config import CameraConfig
 
     cfg = CameraConfig()
     cam = cam_mod.Camera(cfg, None, force_dummy=True)
-    monkeypatch.setattr(cam_mod.PiCamera2Source, "available", staticmethod(lambda: False))
-    assert [type(s) for s in cam._candidates()] == [cam_mod.UVCSource]
+    kinds = lambda: [(type(s).__name__, getattr(s, "device", None)) for s in cam._candidates()]
+    monkeypatch.setattr(cam_mod.sys, "platform", "linux")
     monkeypatch.setattr(cam_mod.PiCamera2Source, "available", staticmethod(lambda: True))
-    assert [type(s) for s in cam._candidates()] == [cam_mod.PiCamera2Source, cam_mod.UVCSource]
-    cfg.source = "uvc"
-    assert [type(s) for s in cam._candidates()] == [cam_mod.UVCSource]
+    monkeypatch.setattr(cam_mod, "usb_cameras", lambda: [])
+    assert kinds() == [("PiCamera2Source", None)]  # no webcam: Pi camera
+    monkeypatch.setattr(cam_mod, "usb_cameras", lambda: ["/dev/video8"])
+    assert kinds() == [("UVCSource", "/dev/video8")]  # webcam plugged in: webcam
+    monkeypatch.setattr(cam_mod.PiCamera2Source, "available", staticmethod(lambda: False))
+    monkeypatch.setattr(cam_mod, "usb_cameras", lambda: [])
+    assert kinds() == [("UVCSource", None)]  # neither: plain default device
+    monkeypatch.setattr(cam_mod.sys, "platform", "darwin")
+    assert kinds() == [("UVCSource", None)]  # macOS/Windows: OpenCV's camera index
     cfg.source = "picamera2"
-    assert [type(s) for s in cam._candidates()] == [cam_mod.PiCamera2Source]
+    assert kinds() == [("PiCamera2Source", None)]
+    cfg.source = "uvc"
+    assert kinds() == [("UVCSource", None)]

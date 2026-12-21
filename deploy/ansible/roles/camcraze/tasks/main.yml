@@ -78,6 +78,12 @@
     state: link
     force: true
 
+- name: Camera hand-over (pauses camera services only without a USB webcam)
+  ansible.builtin.template:
+    src: camera-handover.sh.j2
+    dest: "{{ camcraze_prefix }}/camera-handover.sh"
+    mode: "0755"
+
 - name: Service
   ansible.builtin.template:
     src: camcraze.service.j2

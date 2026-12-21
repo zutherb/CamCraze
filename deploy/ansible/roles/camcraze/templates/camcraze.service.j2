@@ -2,9 +2,6 @@
 [Unit]
 Description=CamCraze motion games
 After=systemd-user-sessions.service sound.target
-{% for svc in camcraze_pause_services %}
-Conflicts={{ svc }}
-{% endfor %}
 
 [Service]
 User={{ camcraze_user }}
@@ -16,10 +13,13 @@ Environment=CAMCRAZE_LOG={{ camcraze_home }}/camcraze.log
 Environment=SDL_VIDEODRIVER={{ camcraze_sdl_videodriver }}
 Environment=PYTHONPATH={{ camcraze_prefix }}/app
 Environment=PYTHONDONTWRITEBYTECODE=1
+{% if camcraze_pause_services %}
+# without a USB webcam: borrow the Pi camera from these services, give it back afterwards
+ExecStartPre=+{{ camcraze_prefix }}/camera-handover.sh pause
+{% endif %}
 ExecStart={{ camcraze_prefix }}/venv/bin/python -m camcraze
 {% if camcraze_pause_services %}
-# give the camera back when the game ends
-ExecStopPost=+/bin/systemctl --no-block start {{ camcraze_pause_services | join(' ') }}
+ExecStopPost=+{{ camcraze_prefix }}/camera-handover.sh resume
 {% endif %}
 Restart=no
 

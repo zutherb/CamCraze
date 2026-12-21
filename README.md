@@ -270,18 +270,18 @@ configuration.
 ## Raspberry Pi with a monitor (Ansible)
 
 CamCraze also runs on a Raspberry Pi 5 (Raspberry Pi OS / Debian 13, 64-bit) with a
-monitor and the Pi camera module – no desktop needed, it draws straight to the
-screen (KMS/DRM). The camera source `auto` picks the Pi camera (picamera2) when one
-is connected, a USB webcam otherwise (`camera.source`: `auto`, `picamera2`, `uvc`).
+monitor – no desktop needed, it draws straight to the screen (KMS/DRM). The camera
+source `auto` takes a plugged-in USB webcam first and the Pi camera module
+(picamera2) otherwise (`camera.source`: `auto`, `uvc`, `picamera2`).
 
 The playbook in `deploy/ansible/` installs it next to whatever else runs on the Pi:
 
 * system user `camcraze` (groups video, render, input, audio; no login)
 * program and Python environment in `/opt/camcraze` (root-owned)
 * `config.json`, highscores and log in `/var/lib/camcraze` (config kept on updates)
-* `camcraze.service` – not started at boot by default; services listed in
-  `camcraze_pause_services` (they hold the camera) are stopped while it runs and
-  started again when it ends
+* `camcraze.service` – not started at boot by default; without a USB webcam the
+  services in `camcraze_pause_services` (they hold the Pi camera) are stopped
+  while it runs and started again when it ends – with a webcam they keep running
 
 ```bash
 cd deploy/ansible

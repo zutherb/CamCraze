@@ -15,7 +15,7 @@ log = logging.getLogger(__name__)
 
 @dataclass
 class CameraConfig:
-    source: str = "auto"  # auto (Raspberry Pi camera if present, else webcam), picamera2, uvc
+    source: str = "auto"  # auto (USB webcam if plugged in, else Raspberry Pi camera), picamera2, uvc
     index: int = 0
     device: str = "/dev/video0"
     width: int = 640

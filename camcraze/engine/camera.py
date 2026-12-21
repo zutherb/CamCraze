@@ -61,17 +61,42 @@ class FrameSource(ABC):
         pass
 
 
+def usb_cameras(sysfs: str = "/sys/class/video4linux") -> list[str]:
+    """Capture nodes of USB webcams (driver uvcvideo), e.g. ["/dev/video4"]; Linux only.
+
+    On a Raspberry Pi /dev/video0… also exist without any webcam: they belong to the
+    CSI camera interface and the video codecs, so the driver tells them apart."""
+    found = []
+    try:
+        names = sorted(os.listdir(sysfs), key=lambda n: int("".join(ch for ch in n if ch.isdigit()) or 0))
+    except OSError:
+        return found
+    for name in names:
+        node = os.path.join(sysfs, name)
+        try:
+            driver = os.path.basename(os.path.realpath(os.path.join(node, "device", "driver")))
+            with open(os.path.join(node, "index")) as fh:
+                index = fh.read().strip()
+        except OSError:
+            continue
+        if driver == "uvcvideo" and index == "0":  # index 1 is the metadata node of the same camera
+            found.append(f"/dev/{name}")
+    return found
+
+
 class UVCSource(FrameSource):
     name = "uvc"
 
-    def __init__(self, cfg: CameraConfig):
+    def __init__(self, cfg: CameraConfig, device: str | None = None):
         self.cfg = cfg
+        self.device = device
         self.cap: cv2.VideoCapture | None = None
 
     def open(self) -> bool:
         cfg = self.cfg
         if sys.platform.startswith("linux"):
-            target: int | str = cfg.device if cfg.device and os.path.exists(cfg.device) else cfg.index
+            device = self.device or cfg.device
+            target: int | str = device if device and os.path.exists(device) else cfg.index
             if isinstance(target, str) and not os.path.exists(target):
                 return False
             if isinstance(target, int) and not os.path.exists(f"/dev/video{target}"):
@@ -95,7 +120,7 @@ class UVCSource(FrameSource):
                 self.cap = cap
                 log.info(
                     "Camera opened: %s @ %dx%d (requested %dx%d@%d %s)",
-                    cfg.device if sys.platform.startswith("linux") else cfg.index,
+                    (self.device or cfg.device) if sys.platform.startswith("linux") else cfg.index,
                     frame.shape[1], frame.shape[0], cfg.width, cfg.height, cfg.fps, cfg.fourcc,
                 )
                 return True
@@ -304,8 +329,13 @@ class Camera:
             return [PiCamera2Source(self.cfg)]
         if kind == "uvc":
             return [UVCSource(self.cfg)]
-        if PiCamera2Source.available():
-            return [PiCamera2Source(self.cfg), UVCSource(self.cfg)]
+        if sys.platform.startswith("linux"):
+            usb = usb_cameras()
+            if usb:  # a plugged-in webcam wins over the Pi camera
+                device = self.cfg.device if self.cfg.device in usb else usb[0]
+                return [UVCSource(self.cfg, device)]
+            if PiCamera2Source.available():
+                return [PiCamera2Source(self.cfg)]
         return [UVCSource(self.cfg)]
 
     def _open_real(self) -> FrameSource | None:

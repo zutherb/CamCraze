@@ -1,0 +1,41 @@
+#!/bin/sh
+# Managed by Ansible (CamCraze repository, deploy/ansible).
+# CamCraze prefers a USB webcam; only without one it needs the Pi camera, which
+# other services hold. "pause" stops those services if no webcam is plugged in,
+# "resume" starts exactly the ones it stopped.
+SERVICES="{{ camcraze_pause_services | join(' ') }}"
+STATE=/run/camcraze-paused
+
+usb_webcam() {
+    for node in /sys/class/video4linux/video*; do
+        [ -e "$node" ] || continue
+        driver=$(basename "$(readlink -f "$node/device/driver")" 2>/dev/null)
+        [ "$driver" = uvcvideo ] && [ "$(cat "$node/index" 2>/dev/null)" = 0 ] && return 0
+    done
+    return 1
+}
+
+case "$1" in
+pause)
+    rm -f "$STATE"
+    if usb_webcam; then
+        echo "USB webcam found - the Pi camera stays with its services"
+        exit 0
+    fi
+    for svc in $SERVICES; do
+        if systemctl is-active --quiet "$svc"; then
+            echo "No USB webcam - pausing $svc for the Pi camera"
+            systemctl stop "$svc" && echo "$svc" >> "$STATE"
+        fi
+    done
+    ;;
+resume)
+    [ -f "$STATE" ] || exit 0
+    for svc in $(cat "$STATE"); do
+        echo "Starting $svc again"
+        systemctl --no-block start "$svc"
+    done
+    rm -f "$STATE"
+    ;;
+esac
+exit 0
