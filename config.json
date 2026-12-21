@@ -1,0 +1,63 @@
+{
+  "camera": {
+    "index": 0,
+    "device": "/dev/video0",
+    "width": 640,
+    "height": 360,
+    "fps": 30,
+    "fourcc": "MJPG",
+    "mirror": true,
+    "fallback_to_dummy": true
+  },
+  "motion": {
+    "process_width": 320,
+    "process_height": 180,
+    "threshold": 25,
+    "blur_kernel": 5,
+    "dilate_iterations": 2,
+    "sensitivity": 1.0,
+    "history_seconds": 0.5
+  },
+  "display": {
+    "width": 1920,
+    "height": 1080,
+    "fullscreen": true,
+    "fps": 60,
+    "renderer": "gpu",
+    "vsync": true,
+    "monitor": 1
+  },
+  "audio": {
+    "enabled": true,
+    "volume": 0.8,
+    "music_dir": "assets/music"
+  },
+  "gestures": {
+    "back_enabled": true,
+    "dwell": 1.2,
+    "dwell_in_game": 2.0,
+    "threshold": 0.1
+  },
+  "menu_motion_select": true,
+  "debug": false,
+  "highscores_file": "highscores.json",
+  "robot": {
+    "enabled": false,
+    "url": "https://picrawler.local:8090/mcp",
+    "token_file": "~/.config/camcraze/robot.token",
+    "ca_file": "~/.config/camcraze/robot-ca.crt",
+    "language": "de",
+    "speak": true,
+    "react_to_lives": true,
+    "actions": [
+      "stand",
+      "sit",
+      "nod",
+      "shake head",
+      "look up",
+      "look down",
+      "look left",
+      "look right"
+    ]
+  }
+}

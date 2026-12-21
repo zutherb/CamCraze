@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<!--
+  Merge the <game> and <folder> entries into /userdata/roms/ports/gamelist.xml
+  (inside the existing <gameList> element), then refresh the game list in
+  EmulationStation (Main menu → Game settings → Update gamelists).
+-->
+<gameList>
+	<game>
+		<path>./CamCraze.sh</path>
+		<name>CamCraze</name>
+		<desc>Motion-controlled party games for the living room: play with your whole body in front of a USB webcam. Fruit Frenzy, Balloon Bounce, Freeze Dance, Super Keeper and Fun Mirror. Works with a gamepad or hands-free by waving at the menu tiles.</desc>
+		<developer>CamCraze</developer>
+		<publisher>CamCraze</publisher>
+		<genre>Party / Motion</genre>
+		<players>1-4</players>
+		<rating>1.0</rating>
+		<lang>en</lang>
+	</game>
+	<folder>
+		<path>./camcraze</path>
+		<name>camcraze</name>
+		<hidden>true</hidden>
+	</folder>
+</gameList>

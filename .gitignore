@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+build/
+dist/
+*.egg-info/
+highscores.json
+.DS_Store
+# robot credentials never belong in the repo
+*.token
+*.crt
+*.key
+.env

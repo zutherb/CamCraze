@@ -1,0 +1,13 @@
+"""Game registry – the menu shows the games in this order."""
+
+from .base import BaseGame
+from .freeze_dance import FreezeDance
+from .fruit_slice import FruitSlice
+from .fun_mirror import FunMirror
+from .goal_keeper import GoalKeeper
+from .keepy_uppy import KeepyUppy
+
+GAMES: list[type[BaseGame]] = [FruitSlice, KeepyUppy, FreezeDance, GoalKeeper, FunMirror]
+GAMES_BY_KEY = {g.key: g for g in GAMES}
+
+__all__ = ["BaseGame", "GAMES", "GAMES_BY_KEY", "FruitSlice", "KeepyUppy", "FreezeDance", "GoalKeeper", "FunMirror"]
