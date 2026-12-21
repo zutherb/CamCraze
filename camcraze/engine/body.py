@@ -150,6 +150,17 @@ def create_body_source(app, cfg) -> BodySource | None:
     if not model.is_file():
         log.warning("Body tracking off: model %s not found", model)
         return None
+    vision = getattr(app, "vision", None)
+    if vision is not None:  # MediaPipe runs in the tracking process
+        import importlib.util
+
+        if importlib.util.find_spec("mediapipe") is None:
+            log.info("Body tracking off: mediapipe is not installed")
+            return None
+        from .vision import RemoteBody
+
+        log.info("Body tracking: MediaPipe in the tracking process")
+        return RemoteBody(vision)
     try:
         source = MediaPipeBody(app.camera, str(model))
     except ImportError:

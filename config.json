@@ -68,5 +68,6 @@
   "body": {
     "enabled": true,
     "model": "assets/models/selfie_segmenter.tflite"
-  }
+  },
+  "multiprocess": true
 }

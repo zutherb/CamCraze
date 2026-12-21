@@ -254,6 +254,17 @@ def create_hand_source(app, cfg: HandsConfig) -> HandSource | None:
     if not model.is_file():
         log.warning("Hand tracking off: model %s not found", model)
         return None
+    vision = getattr(app, "vision", None)
+    if vision is not None:  # MediaPipe runs in the tracking process
+        import importlib.util
+
+        if importlib.util.find_spec("mediapipe") is None:
+            log.info("Hand tracking off: mediapipe is not installed")
+            return None
+        from .vision import RemoteHands
+
+        log.info("Hand tracking: MediaPipe in the tracking process (%s)", model.name)
+        return RemoteHands(vision)
     try:
         source = MediaPipeHands(app.camera, str(model), app.size, cfg.max_hands)
     except ImportError:

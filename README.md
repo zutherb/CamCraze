@@ -91,18 +91,25 @@ accidentally go from "pause" straight to "quit".
 
 ## Project layout
 
+How the game and its vision worker processes fit together, and why:
+[docs/architecture.md](docs/architecture.md).
+
 ```
 camcraze/
   app.py              main loop, scene switching, debug overlay, CLI
   menu.py             main menu
   scene.py            scene base class
   engine/
-    camera.py         camera thread, UVC + dummy/mouse source
+    vision.py         camera + tracking worker processes, game-side adapters
+    shm.py, bus.py    shared-memory triple buffer, process bus
+    camera.py         camera thread: USB webcam, Pi camera, dummy/mouse source
     motion.py         frame-difference MotionDetector (TrackerBackend)
     tracker.py        TrackerBackend interface
     display.py        GPU (SDL2 renderer) / software output
     sound.py          procedural sound synthesis, music player
     input.py          keyboard / gamepad → actions
+    hands.py, body.py MediaPipe hand landmarks / body mask, mouse stand-ins
+    pointer.py        air click (hold the open hand still, pinch)
     gestures.py       two-hand "back" gesture
     events.py         game events for integrations
     gfx.py, widgets.py  drawing helpers, motion buttons

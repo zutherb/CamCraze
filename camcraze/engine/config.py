@@ -102,6 +102,9 @@ class Config:
     audio: AudioConfig = field(default_factory=AudioConfig)
     gestures: GestureConfig = field(default_factory=GestureConfig)
     robot: RobotConfig = field(default_factory=RobotConfig)
+    # camera, motion detection and hand/body tracking in worker processes (real parallelism);
+    # off = threads in the game process (tests, or if processes cause trouble)
+    multiprocess: bool = True
     hands: HandsConfig = field(default_factory=HandsConfig)
     body: BodyConfig = field(default_factory=BodyConfig)
     menu_motion_select: bool = True

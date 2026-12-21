@@ -50,11 +50,17 @@ class App:
         self.input = InputHandler()
         self.sound = SoundManager(config.audio.enabled, config.audio.volume, config.music_path)
         self.highscores = Highscores(config.highscores_path)
-        self.tracker = tracker or MotionDetector(config.motion, self.size)
-        self.tracker.set_screen_size(self.size)
-        self.camera = Camera(config.camera, self.tracker, force_dummy=force_dummy,
-                             aspect=self.size[0] / self.size[1])
-        self.camera.start()
+        self.vision = None
+        if config.multiprocess and tracker is None:
+            self.vision = self._start_vision_processes(force_dummy)
+        if self.vision is not None:
+            self.tracker, self.camera = self.vision.motion, self.vision.camera
+        else:
+            self.tracker = tracker or MotionDetector(config.motion, self.size)
+            self.tracker.set_screen_size(self.size)
+            self.camera = Camera(config.camera, self.tracker, force_dummy=force_dummy,
+                                 aspect=self.size[0] / self.size[1])
+            self.camera.start()
         self._hands = None
         self._hands_checked = False
         self._body = None
@@ -163,6 +169,9 @@ class App:
         if not self.running:
             return
 
+        if self.vision is not None:
+            self.vision.poll()
+            self.vision.motion.refresh()
         self.update_pointer(dt)
         scene = self.scene
         scene.debug_zones.clear()
@@ -217,6 +226,27 @@ class App:
                  type(self.scene).__name__)
         self._perf = {k: 0 if k == "frames" else 0.0 for k in p}
         self._perf_t0 = time.perf_counter()
+
+    def _start_vision_processes(self, force_dummy: bool):
+        """Camera + motion and MediaPipe in worker processes; None → threads in this process."""
+        from .engine.vision import VisionProcesses
+
+        cfg = self.config
+        vision = None
+        try:
+            vision = VisionProcesses(cfg.camera, cfg.motion, self.size, force_dummy)
+            hands = cfg.resolve(cfg.hands.model) if cfg.hands.enabled else None
+            body = cfg.resolve(cfg.body.model) if cfg.body.enabled else None
+            vision.set_models(str(hands) if hands and hands.is_file() else None, cfg.hands.max_hands,
+                              str(body) if body and body.is_file() else None)
+            vision.start_camera()
+        except Exception as exc:
+            log.warning("Vision processes not available (%s) – using threads", exc)
+            if vision is not None:
+                vision.close()
+            return None
+        log.info("Vision runs in worker processes (camera: %s)", vision.camera.status)
+        return vision
 
     def update_pointer(self, dt: float) -> None:
         """Hand tracking runs for the whole session once available; it drives the air click."""

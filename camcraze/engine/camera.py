@@ -270,7 +270,10 @@ class Camera:
     RECONNECT_INTERVAL = 3.0
 
     def __init__(self, cfg: CameraConfig, tracker: TrackerBackend | None = None,
-                 force_dummy: bool = False, aspect: float = 16 / 9):
+                 force_dummy: bool = False, aspect: float = 16 / 9, on_frame=None):
+        """``on_frame(rgb, frame_id)`` is called on the camera thread for every frame
+        (the vision worker process publishes frames and motion from there)."""
+        self.on_frame = on_frame
         self.cfg = cfg
         self.tracker = tracker
         self.aspect = aspect
@@ -370,6 +373,9 @@ class Camera:
         with self._lock:
             self._frame = rgb
             self._frame_id += 1
+            frame_id = self._frame_id
+        if self.on_frame is not None:
+            self.on_frame(rgb, frame_id)
 
     def _run(self) -> None:
         fails = 0

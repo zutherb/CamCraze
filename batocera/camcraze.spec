@@ -28,6 +28,9 @@ a = Analysis(
         "camcraze.integrations.robot",  # loaded only when robot.enabled is set
         "camcraze.engine.hands",
         "camcraze.engine.body",
+        "camcraze.engine.vision",  # worker processes (spawned by name)
+        "camcraze.engine.bus",
+        "camcraze.engine.shm",
         *mp_hidden,
     ],
     hookspath=[],
