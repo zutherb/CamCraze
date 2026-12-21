@@ -70,6 +70,12 @@ class HandsConfig:
 
 
 @dataclass
+class BodyConfig:
+    enabled: bool = True  # body tracking for games that use it (Wall Rush); needs mediapipe
+    model: str = "assets/models/selfie_segmenter.tflite"
+
+
+@dataclass
 class RobotConfig:
     """Optional robot mascot reached through its MCP server (see camcraze/integrations/robot.py)."""
 
@@ -96,6 +102,7 @@ class Config:
     gestures: GestureConfig = field(default_factory=GestureConfig)
     robot: RobotConfig = field(default_factory=RobotConfig)
     hands: HandsConfig = field(default_factory=HandsConfig)
+    body: BodyConfig = field(default_factory=BodyConfig)
     menu_motion_select: bool = True
     debug: bool = False
     highscores_file: str = "highscores.json"

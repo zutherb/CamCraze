@@ -16,7 +16,7 @@ regular entry under *Ports*.
 | **Punch Pads** | Pads pop up all over the screen – punch them before they vanish, gold pads score extra, spike mines cost a life. Combos, 60 s, 3 lives. |
 | **Star Catcher** | Grab the falling stars before they hit the ground, stay away from the thunderclouds. Faster and faster, 3 lives. |
 | **Turbo Runner** | Run on the spot – your motion is the runner's speed. Throw your arms up to jump the hurdles. How far in 60 s? |
-| **Wall Rush** | A wall with a gap rushes towards you. When it arrives, move only inside the glowing gap and keep the rest still. 3 lives. |
+| **Wall Rush** | A wall with a gap rushes towards you – **fit your body into the gap** before it arrives: step left or right, stand in the middle or duck. The yellow frame shows where the gap will be; your silhouette turns red where you would hit the wall. Needs body tracking (MediaPipe selfie segmentation); without it: wave inside the gap and keep the rest still. No camera: the mouse is your head. |
 | **Block Storm** | Falling-block puzzle with the seven four-cell pieces. With hand tracking (MediaPipe): move your **open hand** and the piece follows left and right, moving it down drops the piece; **pinch** thumb and index finger with the other fingers open (OK sign) to turn it, once per pinch; **make a fist** to drop it all the way; pinch over HOLD to put it aside. `--debug` shows what the tracking sees (OPEN / GRAB). Without MediaPipe the piece is moved by waving (on it = turn, beside it = follow, below = drop). No camera: the mouse is the hand, left button pinches, right button makes a fist. Gamepad: D-pad, A = turn, up = hold. |
 
 Everything is generated in code – graphics are vector drawings, sound effects and the
@@ -124,7 +124,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 
-# optional: hand tracking for Block Storm (grab, drag, double grab).
+# optional: hand and body tracking (Block Storm, Wall Rush, pinch in the menu).
 # --no-deps: mediapipe's extras would pull a second OpenCV and matplotlib
 pip install --no-deps mediapipe==1.5.0 && pip install "absl-py~=2.3" "flatbuffers~=25.9" certifi
 
@@ -172,6 +172,7 @@ uses SDL's dummy video/audio drivers, so it runs on CI and headless machines.
 | `display.fullscreen`, `fps`, `vsync` | `true`, `60`, `true` | |
 | `display.monitor` | `1` | monitor for the game (1 = primary, 2 = second …); falls back to 1 if it is unplugged |
 | `hands.enabled`, `model`, `max_hands` | `true`, `assets/models/hand_landmarker.task`, `2` | hand tracking for Block Storm; off automatically if mediapipe or the model is missing |
+| `body.enabled`, `model` | `true`, `assets/models/selfie_segmenter.tflite` | body tracking for Wall Rush; off automatically if mediapipe or the model is missing |
 | `audio.enabled`, `volume`, `music_dir` | `true`, `0.8`, `assets/music` | |
 | `gestures.back_enabled` | `true` | Two-hand wave above the head = back |
 | `gestures.dwell`, `dwell_in_game` | `1.2`, `2.0` | Hold time in menus / while playing (seconds) |

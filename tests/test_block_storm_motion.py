@@ -37,6 +37,7 @@ def game(tmp_path):
     cfg.root = tmp_path
     cfg.display.fullscreen, cfg.display.renderer, cfg.audio.enabled = False, "software", False
     cfg.hands.enabled = False  # this file tests the motion fallback
+    cfg.body.enabled = False
     detector = MotionDetector(MotionConfig(), (cfg.display.width, cfg.display.height))
     app = App(cfg, force_dummy=True, tracker=detector)
     app.camera.stop()  # only the test's own frames may reach the detector

@@ -1,13 +1,18 @@
-"""Wall Rush: a wall with a gap rushes towards you – move only inside the gap.
+"""Wall Rush: a wall with a gap rushes towards you – fit your body through the gap.
 
-The tracker sees motion, not bodies: when the wall arrives, the player has to
-wave inside the glowing gap and keep everything else still.
+With body tracking (MediaPipe selfie segmentation) the game sees where your body
+is: when the wall arrives, your whole body has to be inside the gap. Your
+silhouette is shown, parts that would hit the wall glow red.
+
+Without body tracking it falls back to motion: wave inside the gap, keep the
+rest of your body still.
 """
 
 from __future__ import annotations
 
 import random
 
+import numpy as np
 import pygame
 
 from ..engine import gfx
@@ -30,6 +35,41 @@ SHAPES = {
     "LEFT HAND ONLY": ["######", "..####", "######", "######"],
     "RIGHT HAND ONLY": ["######", "####..", "######", "######"],
 }
+
+
+# Body mode: shapes you can fit into by stepping aside or ducking (the camera sees the whole body)
+BODY_SHAPES = {
+    "STEP LEFT": ["..####", "..####", "..####", "..####"],
+    "STEP RIGHT": ["####..", "####..", "####..", "####.."],
+    "STAND IN THE MIDDLE": ["##..##", "##..##", "##..##", "##..##"],
+    "DUCK!": ["######", "######", "......", "......"],
+    "DUCK LEFT": ["######", "######", "...###", "...###"],
+    "DUCK RIGHT": ["######", "######", "###...", "###..."],
+}
+BODY_CHECK = 0.5  # last seconds of the approach in which the body is judged
+MIN_BODY = 0.02  # share of the field the body must cover (someone has to be there)
+OUTSIDE_LIMIT = 0.15  # share of the body allowed to touch the wall
+
+
+def body_fit(mask: np.ndarray, solid: np.ndarray, field: np.ndarray) -> tuple[float, float]:
+    """(share of the field covered by the body, share of the body inside solid wall)."""
+    body = mask * field
+    total = float(body.sum())
+    area = float(field.sum()) or 1.0
+    if total <= 0:
+        return 0.0, 0.0
+    return total / area, float((body * solid).sum()) / total
+
+
+def judge_body(samples: list[tuple[float, float]]) -> str | None:
+    """None if the player fitted through, otherwise the reason why not."""
+    if not samples:
+        return "NO ONE THERE"
+    presence = sum(p for p, _ in samples) / len(samples)
+    if presence < MIN_BODY:
+        return "NO ONE THERE"
+    outside = sum(o for _, o in samples) / len(samples)
+    return "YOU HIT THE WALL" if outside > OUTSIDE_LIMIT else None
 
 
 def parse_shape(rows: list[str]) -> set[tuple[int, int]]:
@@ -58,13 +98,36 @@ class WallRush(BaseGame):
         "When it arrives, wave inside the glowing gap",
         "and keep the rest of your body still!",
     ]
+    body_instructions = [
+        "A wall rushes towards you – look for the gap!",
+        "Move your whole body into the glowing gap:",
+        "step aside or duck.  Red = you would hit the wall!",
+    ]
+    motion_instructions = instructions
     max_lives = 3
     back_gesture_play_factor = 1.5  # some gaps are in the top corners
 
     def __init__(self, app):
         super().__init__(app)
         self.rng = random.Random()
+        self.body = None
         self.reset()
+
+    def enter(self) -> None:
+        self.body = self.app.body_source()
+        if self.body is not None:
+            self.body.start()
+        self.instructions = self.body_instructions if self.body else self.motion_instructions
+        super().enter()
+
+    def exit(self) -> None:
+        if self.body is not None:
+            self.body.stop()
+        super().exit()
+
+    @property
+    def shapes(self) -> dict:
+        return BODY_SHAPES if self.body is not None else SHAPES
 
     def reset(self) -> None:
         self.walls = 0
@@ -79,15 +142,19 @@ class WallRush(BaseGame):
         self.result: bool | None = None
         self.result_t = 0.0
         self._last = ""
+        self.samples: list[tuple[float, float]] = []
+        self.mask: np.ndarray | None = None
+        self.reason = ""
 
     def start_round(self) -> None:
         self.next_wall()
 
     def next_wall(self) -> None:
-        names = [n for n in SHAPES if n != self._last]
+        names = [n for n in self.shapes if n != self._last]
         self.shape_name = self.rng.choice(names)
         self._last = self.shape_name
-        self.gap = parse_shape(SHAPES[self.shape_name])
+        self.gap = parse_shape(self.shapes[self.shape_name])
+        self.samples = []
         self.duration = approach_time(self.walls)
         self.t = 0.0
         self.gap_peak = self.solid_peak = 0.0
@@ -99,13 +166,33 @@ class WallRush(BaseGame):
         cw, ch = self.W / COLS, (self.H - top) / ROWS
         return pygame.Rect(int(c * cw), int(top + r * ch), int(cw), int(ch))
 
+    def mask_grids(self, shape: tuple[int, int]) -> tuple[np.ndarray, np.ndarray]:
+        """(solid wall, playing field) as 0/1 arrays in mask resolution."""
+        mh, mw = shape
+        solid = np.zeros((mh, mw), np.float32)
+        field = np.zeros((mh, mw), np.float32)
+        for r in range(ROWS):
+            for c in range(COLS):
+                rect = self.cell_rect(c, r)
+                x0, x1 = round(rect.left * mw / self.W), round(rect.right * mw / self.W)
+                y0, y1 = round(rect.top * mh / self.H), round(rect.bottom * mh / self.H)
+                field[y0:y1, x0:x1] = 1.0
+                if (c, r) not in self.gap:
+                    solid[y0:y1, x0:x1] = 1.0
+        return solid, field
+
     def update_play(self, dt: float) -> None:
+        if self.body is not None:
+            self.mask = self.body.get_mask()
         if self.result is not None:
             self.result_t += dt
             if self.result_t >= RESULT_TIME:
                 self.next_wall()
             return
         self.t += dt
+        if self.body is not None:
+            self._update_body()
+            return
         if self.t >= self.duration - CHECK_TIME:
             for r in range(ROWS):
                 for c in range(COLS):
@@ -130,13 +217,64 @@ class WallRush(BaseGame):
                 self.texts.add(reason, self.W / 2, self.H * 0.35, gfx.RED, 80, 1.2)
                 self.lose_life()
 
+    def _update_body(self) -> None:
+        if self.t >= self.duration - BODY_CHECK and self.mask is not None:
+            solid, field = self.mask_grids(self.mask.shape)
+            self.samples.append(body_fit(self.mask, solid, field))
+        if self.t < self.duration:
+            return
+        self.walls += 1
+        reason = judge_body(self.samples)
+        self.result, self.result_t = reason is None, 0.0
+        if self.result:
+            self.passed += 1
+            self.streak += 1
+            self.add_score(100 + 20 * min(self.streak, 10), self.W / 2, self.H / 2, gfx.GREEN)
+            self.app.sound.play("fanfare" if self.streak % 5 == 0 else "whoosh")
+        else:
+            self.streak = 0
+            self.app.sound.play("thud")
+            self.texts.add(reason, self.W / 2, self.H * 0.35, gfx.RED, 80, 1.2)
+            self.lose_life()
+
+    def draw_silhouette(self, surface: pygame.Surface) -> None:
+        """The player's body: white inside the gap, red where it would hit the wall."""
+        if self.mask is None:
+            return
+        solid, _ = self.mask_grids(self.mask.shape)
+        a = np.clip(self.mask, 0, 1)
+        rgba = np.zeros((*a.shape, 4), np.uint8)
+        hit = solid > 0
+        rgba[..., 0] = np.where(hit, 255, 235)
+        rgba[..., 1] = np.where(hit, 40, 240)
+        rgba[..., 2] = np.where(hit, 60, 255)
+        rgba[..., 3] = (a * np.where(hit, 200, 120)).astype(np.uint8)
+        small = pygame.image.frombuffer(np.ascontiguousarray(rgba).tobytes(), (a.shape[1], a.shape[0]), "RGBA")
+        surface.blit(pygame.transform.smoothscale(small, (self.W, self.H)), (0, 0))
+
+    def draw_target(self, surface: pygame.Surface, checking: bool) -> None:
+        """Where the gap will be when the wall arrives – stand inside this frame."""
+        color = gfx.YELLOW if checking else (255, 255, 255)
+        lw = 8 if checking else 4
+        for c, r in self.gap:
+            cell = self.cell_rect(c, r)
+            if (c, r - 1) not in self.gap:
+                pygame.draw.line(surface, color, cell.topleft, cell.topright, lw)
+            if (c, r + 1) not in self.gap:
+                pygame.draw.line(surface, color, cell.bottomleft, cell.bottomright, lw)
+            if (c - 1, r) not in self.gap:
+                pygame.draw.line(surface, color, cell.topleft, cell.bottomleft, lw)
+            if (c + 1, r) not in self.gap:
+                pygame.draw.line(surface, color, cell.topright, cell.bottomright, lw)
+
     # --------------------------------------------------------------- draw
     def draw_play(self, surface: pygame.Surface) -> None:
         if not self.gap:
             return
         progress = min(1.0, self.t / self.duration) if self.result is None else 1.0
         scale = 0.18 + 0.82 * progress ** 2
-        checking = self.result is None and self.t >= self.duration - CHECK_TIME
+        window = BODY_CHECK if self.body is not None else CHECK_TIME
+        checking = self.result is None and self.t >= self.duration - window
         cx, cy = self.W / 2, self.H * 0.53
         alpha = int(90 + 110 * progress)
         if self.result is True:
@@ -173,8 +311,13 @@ class WallRush(BaseGame):
                     pygame.draw.line(layer, (40, 20, 70, alpha), (cell.x, mid), (cell.right, mid),
                                      max(1, int(3 * scale)))
         surface.blit(layer, (0, 0))
+        if self.body is not None:
+            self.draw_silhouette(surface)
+            if self.result is None:
+                self.draw_target(surface, checking)
         if self.result is None:
-            label = "NOW! MOVE IN THE GAP" if checking else self.shape_name
+            now = "NOW! FIT IN THE GAP" if self.body is not None else "NOW! MOVE IN THE GAP"
+            label = now if checking else self.shape_name
             gfx.draw_text(surface, label, 90 if checking else 70, (self.W / 2, self.H * 0.16),
                           gfx.YELLOW if checking else gfx.WHITE)
         elif self.result:

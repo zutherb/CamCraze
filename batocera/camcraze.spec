@@ -27,6 +27,7 @@ a = Analysis(
         "cv2",
         "camcraze.integrations.robot",  # loaded only when robot.enabled is set
         "camcraze.engine.hands",
+        "camcraze.engine.body",
         *mp_hidden,
     ],
     hookspath=[],

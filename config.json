@@ -64,5 +64,9 @@
     "enabled": true,
     "model": "assets/models/hand_landmarker.task",
     "max_hands": 2
+  },
+  "body": {
+    "enabled": true,
+    "model": "assets/models/selfie_segmenter.tflite"
   }
 }
