@@ -202,10 +202,12 @@ class App:
         n = p["frames"]
         src = self.pointer.source
         log.info("perf: %.1f fps, per frame update %.1f ms, background %.1f ms, draw %.1f ms, present %.1f ms; "
-                 "camera %.1f fps; hands %s; scene %s",
+                 "camera %.1f fps; hands %s, seen now %s; scene %s",
                  n / elapsed, *(1000 * p[k] / n for k in ("update", "background", "draw", "present")),
                  self.camera.fps,
                  f"{getattr(src, 'latency_ms', 0):.0f} ms per detection" if src else "off",
+                 [f"({h.x / self.size[0]:.2f},{h.y / self.size[1]:.2f}){'G' if h.grab else 'O'}"
+                  for h in self.pointer.hands],
                  type(self.scene).__name__)
         self._perf = {k: 0 if k == "frames" else 0.0 for k in p}
         self._perf_t0 = time.perf_counter()
@@ -239,6 +241,8 @@ class App:
         else:
             fired = self.gesture.update(self.tracker, dt, dwell)
         if fired:
+            log.info("Back gesture (%s) in %s", "both hands up" if self.pointer.active else "waving",
+                     type(self.scene).__name__)
             self.dispatch(Action.BACK)
         return info
 

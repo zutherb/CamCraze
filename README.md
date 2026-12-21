@@ -68,7 +68,7 @@ dance beat are synthesised with numpy. **No asset files are required.**
 replaces all waving: hold your **open hand still** on a tile or button (the ring fills
 halfway), then **pinch thumb and index finger** and hold briefly (the ring fills up).
 Fists do not count, the raised hand is followed. **Back / Esc:** raise **both open
-hands** high (left and right of your head) until the ring at the top is full.
+hands** into the upper half of the picture (wherever you stand) until the ring at the top is full.
 
 **Without a controller – motion only (no hand tracking):**
 

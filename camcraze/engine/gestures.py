@@ -72,21 +72,31 @@ class TwoHandWave:
             return True
         return False
 
+    HANDS_TOP = 0.5  # both open hands above this share of the screen height ...
+    HANDS_APART = 0.12  # ... and at least this share of the width apart (two hands, not one)
+
     def update_hands(self, hands, dt: float, dwell: float | None = None) -> bool:
-        """Hand-tracking variant: both hands raised high (left and right), open – no waving."""
-        w = self.center[0] * 2
-        top = self.left.bottom * 1.35
-        self.left_value = 1.0 if any(h.y < top and h.x < w / 2 and not h.grab for h in hands) else 0.0
-        self.right_value = 1.0 if any(h.y < top and h.x >= w / 2 and not h.grab for h in hands) else 0.0
+        """Hand-tracking variant: both open hands raised – wherever the player stands."""
+        self.hand_mode = True
+        w, h = self.center[0] * 2, self.left.bottom / 0.24
+        up = sorted((hd for hd in hands if hd.y < h * self.HANDS_TOP and not hd.grab), key=lambda hd: hd.x)
+        both = len(up) >= 2 and up[-1].x - up[0].x >= w * self.HANDS_APART
+        self.left_value = 1.0 if up else 0.0
+        self.right_value = 1.0 if both else 0.0
+        self.raised = [(hd.x, hd.y) for hd in up]
         return self._advance(dt, dwell)
 
     def draw(self, surface: pygame.Surface, label: str = "BACK") -> None:
         """Feedback while the gesture is being performed."""
         if self.progress <= 0.02 and self.flash <= 0:
             return
-        for rect, value in ((self.left, self.left_value), (self.right, self.right_value)):
-            col = gfx.YELLOW if value >= self.threshold else (160, 160, 160)
-            pygame.draw.rect(surface, col, rect, 6, border_radius=24)
+        if getattr(self, "hand_mode", False):
+            for x, y in getattr(self, "raised", []):
+                pygame.draw.circle(surface, gfx.YELLOW, (int(x), int(y)), 46, 8)
+        else:
+            for rect, value in ((self.left, self.left_value), (self.right, self.right_value)):
+                col = gfx.YELLOW if value >= self.threshold else (160, 160, 160)
+                pygame.draw.rect(surface, col, rect, 6, border_radius=24)
         cx, cy = self.center
         gfx.alpha_circle(surface, (0, 0, 0, 150), (cx, cy), 95)
         gfx.progress_ring(surface, (cx, cy), 85, 1.0 if self.flash > 0 else self.progress, gfx.YELLOW, 14)

@@ -417,6 +417,25 @@ def test_two_raised_open_hands_go_back(app, hands):
     assert menu.confirm_quit  # back in the menu = quit dialog
 
 
+@pytest.mark.parametrize("xs", [(0.1, 0.3), (0.7, 0.9), (0.4, 0.6)])
+def test_raised_hands_work_wherever_the_player_stands(app, hands, xs):
+    menu = _menu(app, hands)
+    w, h = app.size
+    _run(app, hands, [Hand(w * xs[0], h * 0.4, False), Hand(w * xs[1], h * 0.42, False)], 2.0)
+    assert menu.confirm_quit
+
+
+@pytest.mark.parametrize("hand_list", [
+    lambda w, h: [Hand(w * 0.4, h * 0.3, False)],  # one hand up
+    lambda w, h: [Hand(w * 0.4, h * 0.3, False), Hand(w * 0.6, h * 0.8, False)],  # the other one down
+    lambda w, h: [Hand(w * 0.4, h * 0.3, True), Hand(w * 0.6, h * 0.3, True)],  # pinching, not open
+])
+def test_raised_hands_gesture_needs_two_open_hands_up(app, hands, hand_list):
+    menu = _menu(app, hands)
+    _run(app, hands, hand_list(*app.size), 3.0)
+    assert not menu.confirm_quit
+
+
 
 def test_mediapipe_keeps_working_after_stop_and_start():
     """Regression: MediaPipe's video mode rejects timestamps that do not rise; a restart
