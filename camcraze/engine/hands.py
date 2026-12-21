@@ -5,8 +5,8 @@ Two sources share one small interface (``get_hands()`` → list of :class:`Hand`
 * :class:`MediaPipeHands` – Google MediaPipe hand landmarks on the camera image,
   run on its own thread. Optional dependency (``pip install --no-deps mediapipe``,
   see README) plus the model file ``assets/models/hand_landmarker.task``.
-* :class:`MouseHands` – in dummy-camera mode the mouse is the hand and the left
-  mouse button grabs.
+* :class:`MouseHands` – in dummy-camera mode the mouse is the hand, the left
+  mouse button grabs and the right one points (one-finger press).
 
 Games ask ``app.hand_source()``; it is ``None`` when hand tracking is not
 available, and games fall back to plain motion control.
@@ -40,6 +40,9 @@ class Hand:
     y: float
     grab: bool
     pinch: float = 1.0  # thumb–index distance relative to hand size (small = closed)
+    point: bool = False  # only the index finger stretched out – a "press"
+    tip_x: float = 0.0  # index fingertip (screen) – where a press lands
+    tip_y: float = 0.0
 
 
 class HandSource:
@@ -63,7 +66,8 @@ class MouseHands(HandSource):
         if not pygame.mouse.get_focused():
             return []
         x, y = self.app.display.to_logical(pygame.mouse.get_pos())
-        return [Hand(float(x), float(y), bool(pygame.mouse.get_pressed()[0]))]
+        left, _, right = pygame.mouse.get_pressed()[:3]
+        return [Hand(float(x), float(y), bool(left), point=bool(right) and not left, tip_x=float(x), tip_y=float(y))]
 
 
 def pinch_ratio(landmarks) -> float:
@@ -71,6 +75,20 @@ def pinch_ratio(landmarks) -> float:
     th, ix, wr, mid = landmarks[4], landmarks[8], landmarks[0], landmarks[9]
     span = math.hypot(wr.x - mid.x, wr.y - mid.y) or 1e-6
     return math.hypot(th.x - ix.x, th.y - ix.y) / span
+
+
+def finger_extended(landmarks, tip: int, pip: int) -> bool:
+    """A finger is stretched when its tip is clearly farther from the wrist than its middle joint."""
+    wr = landmarks[0]
+    d_tip = math.hypot(landmarks[tip].x - wr.x, landmarks[tip].y - wr.y)
+    d_pip = math.hypot(landmarks[pip].x - wr.x, landmarks[pip].y - wr.y)
+    return d_tip > d_pip * 1.15
+
+
+def is_pointing(landmarks) -> bool:
+    """Index finger out, middle, ring and little finger curled (the thumb does not matter)."""
+    return (finger_extended(landmarks, 8, 6)
+            and not any(finger_extended(landmarks, t, p) for t, p in ((12, 10), (16, 14), (20, 18))))
 
 
 def palm_center(landmarks) -> tuple[float, float]:
@@ -164,7 +182,8 @@ class MediaPipeHands(HandSource):
             ratio = pinch_ratio(lms)
             grab = ratio < (PINCH_OFF if was_grab else PINCH_ON)
             cx, cy = palm_center(lms)  # camera image is already mirrored
-            hands.append(Hand(cx * w, cy * h, grab, ratio))
+            point = not grab and is_pointing(lms)
+            hands.append(Hand(cx * w, cy * h, grab, ratio, point, lms[8].x * w, lms[8].y * h))
         with self._lock:
             self._hands = hands
             self._grab = [hd.grab for hd in hands]

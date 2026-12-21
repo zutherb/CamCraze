@@ -212,16 +212,82 @@ def test_mediapipe_end_to_end_on_photos():
     src.start()
     try:
         results = {}
-        for name in ("victory.jpg", "fist.jpg"):
+        for name in ("victory.jpg", "fist.jpg", "pointing_up.jpg", "thumb_up.jpg"):
             got = []
             for _ in range(8):  # a few frames, like a camera
                 cam.show(name)
                 time.sleep(0.08)
                 got = src.get_hands() or got
             results[name] = got
-        assert results["victory.jpg"] and not results["victory.jpg"][0].grab
-        assert results["fist.jpg"] and results["fist.jpg"][0].grab
+        state = {n: (r[0].grab, r[0].point) for n, r in results.items() if r}
+        assert state == {"victory.jpg": (False, False), "fist.jpg": (True, False),
+                         "pointing_up.jpg": (False, True), "thumb_up.jpg": (state.get("thumb_up.jpg", (0, 0))[0], False)}
+        tip = results["pointing_up.jpg"][0]
+        assert tip.tip_y < tip.y  # fingertip above the palm
         hand = results["fist.jpg"][0]
         assert 0 < hand.x < 1920 and 0 < hand.y < 1080
     finally:
         src.close()
+
+
+# ---------------------------------------------------------------- one-finger press
+def point(game, hands, x, y, seconds):
+    hands.hands = [Hand(x, y + 80, False, point=True, tip_x=x, tip_y=y)]
+    for _ in range(max(1, round(seconds * 60))):
+        game.fall_timer = -99
+        game.update(1 / 60)
+
+
+def open_hand(game, hands, seconds):
+    hands.hands = [Hand(900, 500, False)]
+    for _ in range(max(1, round(seconds * 60))):
+        game.fall_timer = -99
+        game.update(1 / 60)
+
+
+FLAT = [(0, 0), (1, 0), (2, 0), (3, 0)]
+UPRIGHT = [(0, 0), (0, 1), (0, 2), (0, 3)]
+
+
+def test_pointing_at_the_well_turns_once_per_press(game, hands):
+    point(game, hands, 960, 500, 0.5)
+    assert game.piece.cells == UPRIGHT  # turned once ...
+    point(game, hands, 960, 500, 0.5)
+    assert game.piece.cells == UPRIGHT  # ... and not again while still pointing
+    open_hand(game, hands, 0.3)
+    point(game, hands, 960, 500, 0.2)
+    assert game.piece.cells == FLAT  # second press
+
+
+def test_pointing_flicker_is_ignored(game, hands):
+    point(game, hands, 960, 500, 2 / 60)
+    open_hand(game, hands, 0.2)
+    assert game.piece.cells == FLAT
+
+
+def test_pointing_outside_the_well_does_nothing(game, hands):
+    point(game, hands, 1700, 200, 0.3)
+    assert game.piece.cells == FLAT and game.held is None
+
+
+def test_pointing_at_hold_puts_the_piece_aside(game, hands):
+    first = game.piece
+    x, y = game.hold_button.rect.center
+    point(game, hands, x, y, 0.3)
+    assert game.held is first
+
+
+def test_is_pointing_on_synthetic_landmarks():
+    from camcraze.engine.hands import is_pointing
+
+    def hand(stretched):
+        pts = [(0.5, 0.9)] + [(0.5, 0.7)] * 20
+        for tip, pip, x in ((8, 6, 0.45), (12, 10, 0.5), (16, 14, 0.55), (20, 18, 0.6)):
+            pts[pip] = (x, 0.6)
+            pts[tip] = (x, 0.35 if tip in stretched else 0.68)
+        return _lm(pts)
+
+    assert is_pointing(hand({8}))
+    assert not is_pointing(hand({8, 12}))  # victory
+    assert not is_pointing(hand(set()))  # fist
+    assert not is_pointing(hand({8, 12, 16, 20}))  # open hand
