@@ -145,9 +145,17 @@ class MediaPipeHands(HandSource):
         self._stamp = 0.0
         self._aspect = screen_size[0] / screen_size[1]
         self._lock = threading.Lock()
+        self._t0 = time.monotonic()
+        self._last_ts = -1
         self._running = False
         self._thread: threading.Thread | None = None
         self.latency_ms = 0.0
+
+    def _next_timestamp(self) -> int:
+        """Milliseconds for MediaPipe's video mode: must keep rising, also across stop/start."""
+        ts = max(int((time.monotonic() - self._t0) * 1000), self._last_ts + 1)
+        self._last_ts = ts
+        return ts
 
     def start(self) -> None:
         if self._running:
@@ -178,7 +186,7 @@ class MediaPipeHands(HandSource):
             return list(self._hands)
 
     def _run(self) -> None:
-        last_id, t0 = -1, time.monotonic()
+        last_id = -1
         while self._running:
             frame_id, frame = self.camera.get_frame()
             if frame is None or frame_id == last_id:
@@ -189,7 +197,7 @@ class MediaPipeHands(HandSource):
             start = time.perf_counter()
             try:
                 image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=np.ascontiguousarray(frame))
-                result = self._landmarker.detect_for_video(image, int((time.monotonic() - t0) * 1000))
+                result = self._landmarker.detect_for_video(image, self._next_timestamp())
             except Exception as exc:  # pragma: no cover - never kill the game for a bad frame
                 log.warning("Hand tracking failed: %s", exc)
                 time.sleep(0.1)

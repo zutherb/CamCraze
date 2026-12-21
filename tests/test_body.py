@@ -170,3 +170,50 @@ def test_segmenter_loads_and_runs():
         assert mask is not None and mask.shape == (MASK_H, MASK_W) and mask.mean() < 0.1
     finally:
         src.close()
+
+
+def test_segmenter_keeps_working_after_stop_and_start():
+    try:
+        body_mod._import_mediapipe()
+    except ImportError:
+        pytest.skip("mediapipe not installed")
+    import time
+
+    model = Path(__file__).resolve().parent.parent / "assets/models/selfie_segmenter.tflite"
+
+    class Cam:
+        n = 0
+
+        def get_frame(self):
+            self.n += 1
+            return self.n, np.full((360, 640, 3), 90, np.uint8)
+
+    src = body_mod.MediaPipeBody(Cam(), str(model))
+    try:
+        for round_ in range(3):
+            src.start()
+            started = time.monotonic()
+            while src.get_mask() is None and time.monotonic() - started < 0.8:
+                time.sleep(0.02)
+            assert src.get_mask() is not None, f"no mask after start #{round_ + 1}"
+            time.sleep(1.5 - (time.monotonic() - started))
+            src.stop()
+    finally:
+        src.close()
+
+
+def test_menu_with_hand_tracking_ignores_waving(app):
+    from camcraze.engine.hands import HandSource
+
+    class NoHands(HandSource):
+        def get_hands(self):
+            return []
+
+    app._hands, app._hands_checked = NoHands(), True
+    app.config.menu_motion_select = True
+    menu = app.scene
+    menu.enter()
+    app.tracker.hot = [tuple(menu.tiles[2])]  # strong motion over a tile
+    for _ in range(int(5 * 60)):
+        menu.update(1 / 60)
+    assert app.scene is menu

@@ -133,7 +133,10 @@ class MenuScene(Scene):
         # short grace period so leftover motion from a game does not start the next one
         if self.t < 1.0:
             return
-        if self.hands is not None and self._hand_select():
+        if self.hands is not None:
+            # with hand tracking only a pinch starts a game – waving is too easily
+            # triggered by ordinary body movement
+            self._hand_select()
             return
         if not self.app.config.menu_motion_select:
             return

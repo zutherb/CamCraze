@@ -326,3 +326,40 @@ def test_menu_ignores_a_hand_that_arrives_closed(app, hands):
     for _ in range(10):
         menu.update(1 / 60)
     assert app.scene is menu
+
+
+def test_mediapipe_keeps_working_after_stop_and_start():
+    """Regression: MediaPipe's video mode rejects timestamps that do not rise; a restart
+    (menu → game → menu) used to start counting at 0 again and every frame failed."""
+    try:
+        hands_mod._import_mediapipe()
+    except ImportError:
+        pytest.skip("mediapipe not installed")
+    import time
+    from pathlib import Path
+
+    import cv2
+
+    root = Path(__file__).resolve().parent.parent
+    img = cv2.cvtColor(cv2.resize(cv2.imread(str(root / "tests/data/fist.jpg")), (640, 360)), cv2.COLOR_BGR2RGB)
+
+    class Cam:
+        n = 0
+
+        def get_frame(self):
+            self.n += 1
+            return self.n, img
+
+    src = hands_mod.MediaPipeHands(Cam(), str(root / "assets/models/hand_landmarker.task"), (1920, 1080), 1)
+    try:
+        for round_ in range(3):
+            src.start()
+            started, got = time.monotonic(), []
+            while not got and time.monotonic() - started < 0.8:  # the first round also loads the model
+                time.sleep(0.02)
+                got = src.get_hands()
+            assert got and got[0].grab, f"no hand after start #{round_ + 1}"
+            time.sleep(1.5 - (time.monotonic() - started))  # play a while before leaving
+            src.stop()
+    finally:
+        src.close()
