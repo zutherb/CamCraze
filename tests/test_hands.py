@@ -45,8 +45,8 @@ def game(app, hands):
     return g
 
 
-def step(game, hands, x, y, grab, seconds=1 / 60):
-    hands.hands = [Hand(x, y, grab)]
+def step(game, hands, x, y, grab, seconds=1 / 60, fist=False):
+    hands.hands = [Hand(x, y, grab or fist, fist=fist)]
     for _ in range(max(1, round(seconds * 60))):
         game.fall_timer = -99
         game.update(1 / 60)
@@ -60,6 +60,8 @@ def _lm(points):
 def _hand_landmarks(pinch: float):
     pts = [(0.5, 0.8)] + [(0.5, 0.6)] * 20  # wrist, everything else near the knuckles
     pts[9] = (0.5, 0.6)  # palm length 0.2
+    for tip in (12, 16, 20):  # middle, ring and little finger stretched: not a fist
+        pts[tip] = (0.5, 0.3)
     pts[4] = (0.45, 0.5)
     pts[8] = (0.45 + 0.2 * pinch, 0.5)
     return _lm(pts)
@@ -152,15 +154,28 @@ def test_landing_starts_the_next_piece_with_fresh_steering(game, hands):
 
 def test_pinch_turns_once_and_holds_the_piece_still(game, hands):
     step(game, hands, 900, 400, False, 0.05)
-    step(game, hands, 900, 400, True)
+    step(game, hands, 900, 400, True, block_storm.DECIDE / 2)
+    assert game.piece.cells == FLAT  # not decided yet: could become a fist
+    step(game, hands, 900, 400, True, block_storm.DECIDE)
     assert game.piece.cells == UPRIGHT
     x = game.piece.x
     step(game, hands, 900 + 4 * STEP_X, 400, True, 0.3)  # still pinched: no second turn, no move
     assert game.piece.cells == UPRIGHT and game.piece.x == x
     step(game, hands, 900 + 4 * STEP_X, 400, False, 0.3)  # opening: steering starts afresh
     assert game.piece.x == x
-    step(game, hands, 900 + 4 * STEP_X, 400, True)
-    assert game.piece.cells == FLAT  # second pinch
+    step(game, hands, 900 + 4 * STEP_X, 400, True, 0.05)
+    step(game, hands, 900 + 4 * STEP_X, 400, False)
+    assert game.piece.cells == FLAT  # a quick pinch turns, too
+
+
+def test_fist_drops_the_piece(game, hands):
+    step(game, hands, 900, 400, False, 0.05)
+    step(game, hands, 900, 400, True, 2 / 60)  # closing passes a pinch ...
+    step(game, hands, 900, 400, False, 0, fist=True)  # ... and ends as a fist
+    bottom = game.grid[block_storm.ROWS - 1]
+    assert [x for x in range(block_storm.COLS) if bottom[x]] == [4, 5, 6, 7]  # flat, unturned, at the bottom
+    step(game, hands, 900, 400, False, 0.4, fist=True)  # keeping the fist drops nothing else
+    assert sum(1 for row in game.grid for c in row if c) == 4
 
 
 def test_short_tracking_dropout_keeps_steering(game, hands):
@@ -228,6 +243,8 @@ def test_mediapipe_end_to_end_on_photos():
         state = {n: (r[0].grab, r[0].point) for n, r in results.items() if r}
         assert state == {"victory.jpg": (False, False), "fist.jpg": (True, False),
                          "pointing_up.jpg": (False, True), "thumb_up.jpg": (state.get("thumb_up.jpg", (0, 0))[0], False)}
+        assert results["fist.jpg"][0].fist and not results["victory.jpg"][0].fist
+        assert not results["pointing_up.jpg"][0].fist
         tip = results["pointing_up.jpg"][0]
         assert tip.tip_y < tip.y  # fingertip above the palm
         hand = results["fist.jpg"][0]

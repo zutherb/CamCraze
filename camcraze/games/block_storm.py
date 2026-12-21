@@ -3,7 +3,8 @@
 With hand tracking (MediaPipe, or the mouse without camera):
 
 * open hand, move it                 → the piece follows left / right, moving down drops it
-* pinch thumb and index (or a fist)  → it turns, once per pinch; it holds still meanwhile
+* pinch thumb and index, other fingers open → it turns, once per pinch; it holds still meanwhile
+* close the hand to a fist           → it drops all the way down
 * pinch over the HOLD box            → the piece is put aside (or swapped back)
 
 Without hand tracking, plain motion control:
@@ -46,6 +47,7 @@ HOLD_DWELL = 0.6
 DRAG_GAIN = 1.3  # piece columns per cell of hand movement
 LOST_GRACE = 0.25  # tracking may lose the hand for a moment
 PINCH_SETTLE = 0.12  # after a pinch the hand opens and jumps a bit – steering waits this long
+DECIDE = 0.12  # a closing hand is watched this long: fist = drop, pinch = turn
 ROWS_PER_LEVEL = 8
 ROW_POINTS = {1: 100, 2: 250, 3: 450, 4: 700}
 
@@ -137,7 +139,7 @@ class BlockStorm(BaseGame):
     motion_instructions = instructions
     grab_instructions = [
         "Open hand: move it and the piece follows – down drops it.",
-        "Pinch thumb and finger together: the piece turns.",
+        "Pinch thumb and finger (OK sign): it turns.  Make a fist: it drops.",
         "Pinch over HOLD to put a piece aside.",
     ]
 
@@ -181,6 +183,7 @@ class BlockStorm(BaseGame):
         self.cursors: list = []
         self._last_hand = (0.0, 0.0)
         self.pinched = False
+        self.closing: float | None = None  # time the hand has been closing, until fist or pinch is decided
         self.anchor = None  # (hand x, piece x, piece) where steering started
         self.last_y: float | None = None
         self.down = 0.0  # hand movement downwards not yet turned into rows
@@ -337,26 +340,47 @@ class BlockStorm(BaseGame):
         if hand is None:
             self.lost += dt
             if self.lost >= LOST_GRACE:
-                self.anchor, self.last_y, self.pinched = None, None, False
+                self.anchor, self.last_y, self.pinched, self.closing = None, None, False, None
             return
         self.lost = 0.0
         self._last_hand = (hand.x, hand.y)
         if hand.grab:
-            if not self.pinched:
-                self.pinched = True
-                self._pinch(hand)
             self.anchor, self.last_y = None, None  # steering starts afresh after the pinch
+            if self.pinched:
+                return
+            if self.hold_button.rect.collidepoint(hand.x, hand.y):
+                self.pinched = True
+                self.hold()
+                return
+            # a closing hand passes a pinch on its way to a fist – watch it briefly before deciding
+            self.closing = (self.closing or 0.0) + dt
+            if hand.fist:
+                self.pinched, self.closing = True, None
+                self.hard_drop()
+            elif self.closing >= DECIDE:
+                self.pinched, self.closing = True, None
+                self._pinch(hand)
             return
+        if self.closing is not None:  # opened again before deciding: a quick pinch
+            self.closing = None
+            self._pinch(hand)
+            self.pinched = True
         if self.pinched:
             self.pinched, self.settle = False, PINCH_SETTLE
         if self.settle > 0 or self.piece is None:
             return
         self._steer(hand)
 
+    def hard_drop(self) -> None:
+        """Lets the piece fall all the way and lock."""
+        piece, rows = self.piece, 0
+        while self.piece is piece and self.step_down():
+            rows += 1
+        self.score += 2 * rows
+        self.fall_timer = 0.0
+
     def _pinch(self, hand) -> None:
-        if self.hold_button.rect.collidepoint(hand.x, hand.y):
-            self.hold()
-        elif self.rotate():
+        if self.rotate():
             self.press_flash = 0.25
             self.particles.burst(hand.x, hand.y, gfx.YELLOW, 12, 300, 6, 0.35, 0)
 

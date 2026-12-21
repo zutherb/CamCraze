@@ -6,7 +6,7 @@ Two sources share one small interface (``get_hands()`` → list of :class:`Hand`
   run on its own thread. Optional dependency (``pip install --no-deps mediapipe``,
   see README) plus the model file ``assets/models/hand_landmarker.task``.
 * :class:`MouseHands` – in dummy-camera mode the mouse is the hand, the left
-  mouse button grabs and the right one points (one-finger press).
+  mouse button pinches and the right one makes a fist.
 
 Games ask ``app.hand_source()``; it is ``None`` when hand tracking is not
 available, and games fall back to plain motion control.
@@ -41,6 +41,7 @@ class Hand:
     grab: bool
     pinch: float = 1.0  # thumb–index distance relative to hand size (small = closed)
     point: bool = False  # only the index finger stretched out – a "press"
+    fist: bool = False  # all four fingers curled (a closed hand, not just a pinch)
     tip_x: float = 0.0  # index fingertip (screen) – where a press lands
     tip_y: float = 0.0
     index: float = 0.0  # how far the index finger is stretched (tip / middle joint distance from the wrist)
@@ -68,7 +69,7 @@ class MouseHands(HandSource):
             return []
         x, y = self.app.display.to_logical(pygame.mouse.get_pos())
         left, _, right = pygame.mouse.get_pressed()[:3]
-        return [Hand(float(x), float(y), bool(left), point=bool(right) and not left, tip_x=float(x), tip_y=float(y))]
+        return [Hand(float(x), float(y), bool(left or right), fist=bool(right), tip_x=float(x), tip_y=float(y))]
 
 
 EXTENDED = 1.15  # tip at least this much farther from the wrist than the middle joint = stretched
@@ -98,6 +99,11 @@ def finger_ratio(landmarks, tip: int, pip: int, aspect: float = 1.0) -> float:
 def finger_extended(landmarks, tip: int, pip: int, aspect: float = 1.0) -> bool:
     """A finger is stretched when its tip is clearly farther from the wrist than its middle joint."""
     return finger_ratio(landmarks, tip, pip, aspect) > EXTENDED
+
+
+def is_fist(landmarks, aspect: float = 1.0) -> bool:
+    """All four fingers curled (the thumb does not matter)."""
+    return not any(finger_extended(landmarks, t, p, aspect) for t, p in ((8, 6), (12, 10), (16, 14), (20, 18)))
 
 
 def is_pointing(landmarks, aspect: float = 1.0) -> bool:
@@ -199,11 +205,12 @@ class MediaPipeHands(HandSource):
         for lms, was_grab in zip(all_landmarks, grabs):
             ratio = pinch_ratio(lms, a)
             # 3-D distances: an index finger aimed at the camera looks pinched in 2-D, not in 3-D
-            grab = ratio < (PINCH_OFF if was_grab else PINCH_ON)
+            fist = is_fist(lms, a)
+            grab = fist or ratio < (PINCH_OFF if was_grab else PINCH_ON)
             point = not grab and is_pointing(lms, a)
             cx, cy = palm_center(lms)  # camera image is already mirrored
-            hands.append(Hand(cx * w, cy * h, grab, ratio, point, lms[8].x * w, lms[8].y * h,
-                              finger_ratio(lms, 8, 6, a)))
+            hands.append(Hand(cx * w, cy * h, grab, ratio, point=point, fist=fist,
+                              tip_x=lms[8].x * w, tip_y=lms[8].y * h, index=finger_ratio(lms, 8, 6, a)))
         with self._lock:
             self._hands = hands
             self._grab = [hd.grab for hd in hands]
