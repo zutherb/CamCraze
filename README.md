@@ -17,7 +17,7 @@ regular entry under *Ports*.
 | **Star Catcher** | Grab the falling stars before they hit the ground, stay away from the thunderclouds. Faster and faster, 3 lives. |
 | **Turbo Runner** | Run on the spot – your motion is the runner's speed. Throw your arms up to jump the hurdles. How far in 60 s? |
 | **Wall Rush** | A wall with a gap rushes towards you. When it arrives, move only inside the glowing gap and keep the rest still. 3 lives. |
-| **Block Storm** | Falling-block puzzle with CamCraze's own pieces (2–5 cells). Wave over the falling piece to turn it, push it left, right or down with your hand; a ghost piece and guide lines show where it lands. Wave over HOLD to put a piece aside and swap it back later. Gamepad: D-pad, A = turn, up = hold. |
+| **Block Storm** | Falling-block puzzle with the seven four-cell pieces. Wave on the falling piece to turn it (a ring fills), hold your hand beside it and it walks over, below it and it drops faster; a marker shows where the game sees your hand. Ghost piece and guide lines show the landing place; wave over HOLD to put a piece aside. Gamepad: D-pad, A = turn, up = hold. |
 
 Everything is generated in code – graphics are vector drawings, sound effects and the
 dance beat are synthesised with numpy. **No asset files are required.**

@@ -1,11 +1,13 @@
 """Block Storm: a falling-block puzzle played with your hands on the piece.
 
-* wave over the falling piece        → it turns
-* push it sideways / downwards       → it moves / falls faster
+* wave on the falling piece          → it turns
+* hand left or right of the piece    → the piece walks to the hand
+* hand below the piece               → it falls faster
 * wave over the HOLD pad             → the piece is put aside (or swapped back)
 
-A ghost piece and guide lines show where it will land. Full rows vanish.
-The pieces are CamCraze's own set of 2 to 5 cells.
+The game looks for the hand in a grid of cells around the piece – the position
+of the strongest motion counts, not its direction, which makes turning by waving
+reliable. A ghost piece and guide lines show where it will land.
 """
 
 from __future__ import annotations
@@ -22,27 +24,28 @@ from .base import BaseGame
 
 COLS, ROWS = 12, 16
 CELL = 58
-HAND_THRESHOLD = 0.12  # motion over the piece that counts as a hand
-PUSH = 0.4  # smoothed motion direction needed for a push
-DOMINANCE = 1.3  # a push must clearly go one way (sideways vs. down)
-SMOOTH = 8.0  # direction smoothing (1/s): waving back and forth averages out
-TURN_DWELL = 0.35  # waving without a clear direction this long turns the piece
-TURN_COOLDOWN = 0.7
-MOVE_REPEAT = 0.2  # seconds between steps while pushing sideways
-SOFT_DROP_STEP = 0.05
+HAND_THRESHOLD = 0.25  # smoothed motion in a cell that counts as a hand (body sway stays below)
+CELL_SMOOTH = 12.0  # smoothing of the per-cell motion (1/s)
+ROWS_ABOVE, ROWS_BELOW = 3, 6  # where the hand is looked for, relative to the piece
+TURN_DWELL = 0.3  # waving on the piece this long turns it
+TURN_COOLDOWN = 0.55
+MOVE_REPEAT = 0.15  # seconds per step while the piece walks to the hand
+SOFT_DROP_STEP = 0.06
+MOVE_DELAY = 0.12  # a hand beside the piece must stay this long before it walks
+DROP_DELAY = 0.3  # ... below the piece before it drops (the body is usually below the piece)
 HOLD_DWELL = 0.6
 ROWS_PER_LEVEL = 8
 ROW_POINTS = {1: 100, 2: 250, 3: 450, 4: 700}
 
-# CamCraze's own pieces: (name, cells, colour, weight)
+# The seven four-cell shapes (tetrominoes) in CamCraze colours: (name, cells, colour, weight)
 PIECES = [
-    ("DUO", [(0, 0), (1, 0)], (255, 120, 200), 3),
-    ("BAR", [(0, 0), (1, 0), (2, 0)], (0, 210, 255), 4),
-    ("CORNER", [(0, 0), (0, 1), (1, 1)], (255, 214, 10), 4),
-    ("BLOCK", [(0, 0), (1, 0), (0, 1), (1, 1)], (40, 220, 90), 3),
-    ("PLUS", [(1, 0), (0, 1), (1, 1), (2, 1), (1, 2)], (255, 90, 60), 2),
-    ("CUP", [(0, 0), (2, 0), (0, 1), (1, 1), (2, 1)], (150, 90, 255), 2),
-    ("BIG CORNER", [(0, 0), (0, 1), (0, 2), (1, 2), (2, 2)], (255, 150, 0), 1),
+    ("LINE", [(0, 0), (1, 0), (2, 0), (3, 0)], (255, 120, 200), 1),
+    ("SQUARE", [(0, 0), (1, 0), (0, 1), (1, 1)], (40, 220, 90), 1),
+    ("TEE", [(0, 0), (1, 0), (2, 0), (1, 1)], (255, 214, 10), 1),
+    ("STEP", [(1, 0), (2, 0), (0, 1), (1, 1)], (255, 150, 0), 1),
+    ("STEP BACK", [(0, 0), (1, 0), (1, 1), (2, 1)], (0, 210, 255), 1),
+    ("HOOK", [(0, 0), (0, 1), (1, 1), (2, 1)], (255, 90, 60), 1),
+    ("HOOK BACK", [(2, 0), (0, 1), (1, 1), (2, 1)], (150, 90, 255), 1),
 ]
 
 
@@ -76,13 +79,24 @@ def fall_interval(level: int) -> float:
     return max(0.12, 0.85 * 0.85 ** (level - 1))
 
 
-def classify_push(vx: float, vy: float) -> str | None:
-    """'left', 'right' or 'down' for a smoothed motion direction, None if unclear."""
-    if abs(vx) >= PUSH and abs(vx) >= abs(vy) * DOMINANCE:
-        return "left" if vx < 0 else "right"
-    if vy >= PUSH and vy >= abs(vx) * DOMINANCE:
+def hand_intent(hand: tuple[int, int] | None, blocks: list[tuple[int, int]], turning: bool = False) -> str | None:
+    """What a hand at grid cell (col, row) means for a piece covering ``blocks``:
+    'turn' (on the piece), 'left'/'right' (beside it), 'down' (below it) or None.
+    While ``turning``, a waving hand may stick out one column on each side."""
+    if hand is None or not blocks:
+        return None
+    c, r = hand
+    x0, x1 = min(x for x, _ in blocks), max(x for x, _ in blocks)
+    if turning:
+        x0, x1 = x0 - 1, x1 + 1
+    y1 = max(y for _, y in blocks)
+    if r > y1 + 1 and x0 - 1 <= c <= x1 + 1:
         return "down"
-    return None
+    if c < x0:
+        return "left"
+    if c > x1:
+        return "right"
+    return "turn"
 
 
 @dataclass
@@ -103,8 +117,8 @@ class BlockStorm(BaseGame):
     subtitle = "Stack blocks by waving!"
     color = gfx.PINK
     instructions = [
-        "Wave over the falling piece to turn it,",
-        "push it left, right or down with your hand.",
+        "Wave on the falling piece to turn it.",
+        "Hand beside it: it follows.  Hand below it: it drops.",
         "HOLD pad: put a piece aside and swap it back later!",
     ]
     back_gesture_play_factor = 1.3
@@ -129,8 +143,10 @@ class BlockStorm(BaseGame):
         self.turn_timer = 0.0
         self.turn_dwell = 0.0
         self.drop_timer = 0.0
-        self.push_v = [0.0, 0.0]
-        self.hand_on_piece = 0.0  # glow while a hand is on the piece
+        self.cell_motion = [[0.0] * COLS for _ in range(ROWS)]
+        self.hand: tuple[int, int] | None = None
+        self.intent: str | None = None
+        self.intent_time = 0.0
         self.held: Piece | None = None
         self.can_hold = True
         self.hold_button.reset()
@@ -157,7 +173,6 @@ class BlockStorm(BaseGame):
         piece.x, piece.y = (COLS - width) // 2, 0
         self.piece = piece
         self.can_hold = True
-        self.push_v = [0.0, 0.0]
         self.turn_dwell = 0.0
         self.fall_timer = 0.0
         if not self.fits(piece.blocks()):
@@ -246,51 +261,52 @@ class BlockStorm(BaseGame):
             return False
         return True
 
-    def piece_zone(self) -> pygame.Rect:
-        """Screen area of the falling piece plus one cell around it – where the hand goes."""
-        xs = [x for x, _ in self.piece.blocks()]
-        ys = [max(0, y) for _, y in self.piece.blocks()]
-        rect = pygame.Rect(self.board.left + min(xs) * CELL, self.board.top + min(ys) * CELL,
-                           (max(xs) - min(xs) + 1) * CELL, (max(ys) - min(ys) + 1) * CELL)
-        return rect.inflate(2 * CELL, 2 * CELL)
+    def cell_rect(self, c: int, r: int) -> pygame.Rect:
+        return pygame.Rect(self.board.left + c * CELL, self.board.top + r * CELL, CELL, CELL)
+
+    def find_hand(self, dt: float) -> tuple[int, int] | None:
+        """Grid cell with the strongest (smoothed) motion around the piece, or None."""
+        ys = [y for _, y in self.piece.blocks()]
+        r0, r1 = max(0, min(ys) - ROWS_ABOVE), min(ROWS - 1, max(ys) + ROWS_BELOW)
+        k = min(1.0, dt * CELL_SMOOTH)
+        tracker = self.app.tracker
+        best, best_v = None, HAND_THRESHOLD
+        for r in range(ROWS):
+            row = self.cell_motion[r]
+            for c in range(COLS):
+                raw = tracker.get_zone_motion(self.cell_rect(c, r)) if r0 <= r <= r1 else 0.0
+                row[c] += (raw - row[c]) * k
+                if r0 <= r <= r1 and row[c] >= best_v:
+                    best, best_v = (c, r), row[c]
+        return best
 
     def _hands(self, dt: float) -> None:
         if self.hold_button.update(self.app.tracker, dt) and self.hold():
             return
-        zone = self.piece_zone()
-        motion = self.zone_motion(zone)
         self.move_timer = max(0.0, self.move_timer - dt)
         self.turn_timer = max(0.0, self.turn_timer - dt)
         self.drop_timer = max(0.0, self.drop_timer - dt)
-        if motion < HAND_THRESHOLD:
-            k = min(1.0, dt * 6)
-            self.push_v = [v * (1 - k) for v in self.push_v]
-            self.turn_dwell = 0.0
-            self.hand_on_piece = max(0.0, self.hand_on_piece - dt * 3)
-            return
-        self.hand_on_piece = 1.0
-        vx, vy = self.app.tracker.get_motion_vector(zone)
-        k = min(1.0, dt * SMOOTH)
-        self.push_v = [self.push_v[0] + (vx - self.push_v[0]) * k, self.push_v[1] + (vy - self.push_v[1]) * k]
-        push = classify_push(*self.push_v)
-        if push in ("left", "right"):
-            self.turn_dwell = 0.0
-            if self.move_timer <= 0:
-                self.move(-1 if push == "left" else 1)
-                self.move_timer = MOVE_REPEAT
-        elif push == "down":
-            self.turn_dwell = 0.0
-            if self.drop_timer <= 0:
-                self.drop_timer = SOFT_DROP_STEP
-                self.fall_timer = 0.0
-                if self.step_down():
-                    self.score += 1
-        else:
+        self.hand = self.find_hand(dt)
+        turning = self.intent == "turn" or self.turn_dwell > 0
+        intent = hand_intent(self.hand, self.piece.blocks(), turning)
+        self.intent_time = self.intent_time + dt if intent == self.intent else 0.0
+        self.intent = intent
+        if self.intent == "turn":
             self.turn_dwell += dt
             if self.turn_dwell >= TURN_DWELL and self.turn_timer <= 0:
                 self.rotate()
                 self.turn_timer = TURN_COOLDOWN
                 self.turn_dwell = 0.0
+            return
+        self.turn_dwell = max(0.0, self.turn_dwell - dt * 2)  # short slips do not lose the progress
+        if self.intent in ("left", "right") and self.intent_time >= MOVE_DELAY and self.move_timer <= 0:
+            self.move(-1 if self.intent == "left" else 1)
+            self.move_timer = MOVE_REPEAT
+        elif self.intent == "down" and self.intent_time >= DROP_DELAY and self.drop_timer <= 0:
+            self.drop_timer = SOFT_DROP_STEP
+            self.fall_timer = 0.0
+            if self.step_down():
+                self.score += 1
 
     # ------------------------------------------------------------ update
     def update_play(self, dt: float) -> None:
@@ -361,16 +377,36 @@ class BlockStorm(BaseGame):
             for x, y in self.piece.blocks(dy=ghost):
                 if y >= 0:
                     self.draw_ghost_cell(surface, b.left + x * CELL, b.top + y * CELL, CELL, self.piece.color)
-            if self.hand_on_piece > 0:
-                zone = self.piece_zone().clip(b.inflate(2 * CELL, 0))
-                gfx.panel(surface, zone, (255, 255, 255, int(30 * self.hand_on_piece)), 18, 4,
-                          gfx.lerp_color(gfx.DARK, gfx.YELLOW, self.hand_on_piece))
             for x, y in cells:
                 if y >= 0:
                     self.draw_cell(surface, b.left + x * CELL, b.top + y * CELL, CELL, self.piece.color)
+            self._draw_hand(surface, cells)
         self._draw_side_box(surface, self.hold_button.rect, "HOLD", self.held,
                             gfx.CYAN if self.can_hold else (110, 110, 120), self.hold_button.progress)
         self._draw_side_box(surface, self.next_box, "NEXT", self.next, (200, 200, 210), 0.0)
+
+    def _draw_hand(self, surface: pygame.Surface, cells) -> None:
+        """Shows where the game sees the hand and what it will do."""
+        if self.hand is None:
+            return
+        colors = {"turn": gfx.YELLOW, "left": gfx.CYAN, "right": gfx.CYAN, "down": gfx.GREEN}
+        col = colors.get(self.intent, gfx.WHITE)
+        hx, hy = self.cell_rect(*self.hand).center
+        pygame.draw.circle(surface, col, (hx, hy), CELL // 2, 5)
+        pygame.draw.circle(surface, col, (hx, hy), 7)
+        if self.intent == "turn":
+            xs = [x for x, _ in cells]
+            ys = [max(0, y) for _, y in cells]
+            cx = self.board.left + (min(xs) + max(xs) + 1) * CELL / 2
+            cy = self.board.top + (min(ys) + max(ys) + 1) * CELL / 2
+            radius = int(max(max(xs) - min(xs) + 1, max(ys) - min(ys) + 1) * CELL * 0.75)
+            gfx.progress_ring(surface, (cx, cy), radius, self.turn_dwell / TURN_DWELL, gfx.YELLOW, 10)
+        elif self.intent in ("left", "right"):
+            d = -1 if self.intent == "left" else 1
+            tip = (hx + d * CELL, hy)
+            pygame.draw.polygon(surface, col, [tip, (hx + d * 20, hy - 22), (hx + d * 20, hy + 22)])
+        elif self.intent == "down":
+            pygame.draw.polygon(surface, col, [(hx, hy + CELL), (hx - 22, hy + 20), (hx + 22, hy + 20)])
 
     @staticmethod
     def draw_ghost_cell(surface: pygame.Surface, x: int, y: int, size: int, color) -> None:

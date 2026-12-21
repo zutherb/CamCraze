@@ -221,9 +221,14 @@ def test_turning_four_times_gives_the_same_piece():
         assert block_storm.turn(block_storm.turn(block_storm.turn(block_storm.turn(c)))) == c
 
 
-def test_own_piece_set_is_not_the_classic_four_cell_set():
-    sizes = sorted(len(cells) for _, cells, _, _ in block_storm.PIECES)
-    assert sizes.count(4) == 1 and min(sizes) == 2 and max(sizes) == 5
+def test_seven_distinct_four_cell_pieces():
+    shapes = set()
+    for _, cells, _, _ in block_storm.PIECES:
+        assert len(cells) == 4
+        c = block_storm.normalize(cells)
+        shapes.add(min(tuple(c), tuple(block_storm.turn(c)), tuple(block_storm.turn(block_storm.turn(c))),
+                       tuple(block_storm.turn(block_storm.turn(block_storm.turn(c))))))
+    assert len(shapes) == 7
 
 
 def test_full_rows_are_cleared_and_scored():
@@ -238,48 +243,65 @@ def test_full_rows_are_cleared_and_scored():
     assert block_storm.fall_interval(1) > block_storm.fall_interval(10) >= 0.12
 
 
-def test_push_classification():
-    assert block_storm.classify_push(-0.8, 0.1) == "left"
-    assert block_storm.classify_push(0.7, -0.2) == "right"
-    assert block_storm.classify_push(0.1, 0.8) == "down"
-    assert block_storm.classify_push(0.1, -0.8) is None  # upwards does nothing
-    assert block_storm.classify_push(0.5, 0.5) is None  # diagonal is unclear
-    assert block_storm.classify_push(0.1, 0.1) is None  # waving averages out
+def test_hand_intent():
+    bar = [(4, 3), (5, 3), (6, 3)]  # flat piece in columns 4-6, row 3
+    assert block_storm.hand_intent(None, bar) is None
+    assert block_storm.hand_intent((5, 3), bar) == "turn"
+    assert block_storm.hand_intent((4, 2), bar) == "turn"  # just above it
+    assert block_storm.hand_intent((2, 3), bar) == "left"
+    assert block_storm.hand_intent((9, 4), bar) == "right"
+    assert block_storm.hand_intent((5, 6), bar) == "down"
+    assert block_storm.hand_intent((1, 7), bar) == "left"  # low but far beside it
 
 
 def _bar(game, x=5):
-    game.piece = block_storm.Piece("BAR", block_storm.normalize([(0, 0), (1, 0), (2, 0)]), (0, 200, 255), x, 3)
+    game.piece = block_storm.Piece("LINE", block_storm.normalize([(0, 0), (1, 0), (2, 0), (3, 0)]),
+                                   (255, 120, 200), x, 3)
     game.fall_timer = -99  # no gravity during the test
 
 
-def test_waving_over_the_piece_turns_it(app, fake_tracker):
+def test_waving_on_the_piece_turns_it(app, fake_tracker):
     game = start(app, BlockStorm)
-    _bar(game)
-    fake_tracker.hot = [tuple(game.piece_zone())]
-    fake_tracker.vector = (0.0, 0.0)
-    run(game, block_storm.TURN_DWELL + 0.05)
-    assert game.piece.cells == [(0, 0), (0, 1), (0, 2)]
+    _bar(game, 4)
+    fake_tracker.hot = [tuple(game.cell_rect(5, 3))]
+    run(game, block_storm.TURN_DWELL + 0.25)
+    assert game.piece.cells == [(0, 0), (0, 1), (0, 2), (0, 3)]
 
 
-def test_waving_elsewhere_does_nothing(app, fake_tracker):
+def test_turning_survives_a_short_slip(app, fake_tracker):
     game = start(app, BlockStorm)
-    _bar(game)
+    _bar(game, 4)
+    on, off = [tuple(game.cell_rect(5, 3))], []
+    for hot, secs in ((on, 0.2), (off, 0.05), (on, 0.25)):
+        fake_tracker.hot = hot
+        run(game, secs)
+    assert game.piece.cells == [(0, 0), (0, 1), (0, 2), (0, 3)]
+
+
+def test_waving_far_away_does_nothing(app, fake_tracker):
+    game = start(app, BlockStorm)
+    _bar(game, 4)
     fake_tracker.hot = [(game.board.right + 600, 900, 50, 50)]
     run(game, 1.0)
-    assert game.piece.cells == [(0, 0), (1, 0), (2, 0)] and game.piece.x == 5
+    assert game.piece.cells == [(0, 0), (1, 0), (2, 0), (3, 0)] and game.piece.x == 4
 
 
-def test_pushing_the_piece_sideways_and_down(app, fake_tracker):
+def test_piece_walks_to_the_hand_and_then_turns(app, fake_tracker):
     game = start(app, BlockStorm)
-    _bar(game)
-    fake_tracker.hot = [tuple(game.board.inflate(4 * block_storm.CELL, 0))]  # hands over the whole well
-    fake_tracker.vector = (-0.9, 0.0)
-    run(game, 0.6)
-    assert game.piece.x <= 3 and game.piece.cells == [(0, 0), (1, 0), (2, 0)]
-    fake_tracker.vector = (0.0, 0.9)
-    y = game.piece.y
-    run(game, 0.4)
-    assert game.piece is None or game.piece.y > y + 2 and game.score > 0
+    _bar(game, 6)
+    fake_tracker.hot = [tuple(game.cell_rect(1, 4))]
+    run(game, 1.0)
+    assert game.piece.x == 1  # walked left until the hand was on it ...
+    run(game, 0.5)
+    assert game.piece.cells != [(0, 0), (1, 0), (2, 0), (3, 0)]  # ... and then it turned
+
+
+def test_hand_below_the_piece_drops_it(app, fake_tracker):
+    game = start(app, BlockStorm)
+    _bar(game, 4)
+    fake_tracker.hot = [tuple(game.cell_rect(5, 8))]
+    run(game, block_storm.DROP_DELAY + 0.4)
+    assert game.piece.y > 5 and game.score > 0
 
 
 def test_hold_puts_a_piece_aside_and_swaps_back(app, fake_tracker):
@@ -300,8 +322,8 @@ def test_hold_puts_a_piece_aside_and_swaps_back(app, fake_tracker):
 
 def test_dropping_pieces_fills_and_clears_a_row(app):
     game = start(app, BlockStorm)
-    for x in (0, 3, 6, 9):
-        game.piece = block_storm.Piece("BAR", [(0, 0), (1, 0), (2, 0)], (0, 200, 255), x, 0)
+    for x in (0, 4, 8):
+        game.piece = block_storm.Piece("LINE", [(0, 0), (1, 0), (2, 0), (3, 0)], (0, 200, 255), x, 0)
         while game.step_down():
             pass
     assert game.clearing == [block_storm.ROWS - 1]
